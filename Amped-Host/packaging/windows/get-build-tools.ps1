@@ -19,18 +19,27 @@ foreach ($item in $archives) {
     if (-not $online) { throw "Missing or changed build tool: $($item.name)" }
 
     $partial = $archive + '.download'
-    & $ReportStatus "Downloading $($item.label)..."
-    try {
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $message = if ($attempt -eq 1) {
+            "Downloading $($item.label)..."
+        } else {
+            "Retrying $($item.label) download ($attempt / 3)..."
+        }
+        & $ReportStatus $message
         try {
-            Invoke-WebRequest -UseBasicParsing -Uri $item.url -OutFile $partial -TimeoutSec 900
+            Invoke-WebRequest -UseBasicParsing -DisableKeepAlive -Uri $item.url -OutFile $partial -TimeoutSec 300
+            if ((Get-FileHash -LiteralPath $partial).Hash -ne $item.sha256) {
+                throw "Build tool SHA-256 did not match: $($item.name)."
+            }
+            Move-Item -LiteralPath $partial -Destination $archive -Force
+            break
         } catch {
-            throw "Could not download $($item.label). Check your internet connection or use the all-in-one installer. $($_.Exception.Message)"
+            if ($attempt -eq 3) {
+                throw "Could not download and verify $($item.label) after 3 attempts. Check your internet connection or use the all-in-one installer. $($_.Exception.Message)"
+            }
+            Start-Sleep -Seconds $attempt
+        } finally {
+            if (Test-Path -LiteralPath $partial -PathType Leaf) { Remove-Item -LiteralPath $partial }
         }
-        if ((Get-FileHash -LiteralPath $partial).Hash -ne $item.sha256) {
-            throw "Build tool SHA-256 did not match: $($item.name). Retry setup to download it again."
-        }
-        Move-Item -LiteralPath $partial -Destination $archive -Force
-    } finally {
-        if (Test-Path -LiteralPath $partial -PathType Leaf) { Remove-Item -LiteralPath $partial }
     }
 }

@@ -6,6 +6,7 @@ The optional HD Texture Pack now covers 34 materials, up from 23 in 0.8.3. Enabl
 - **Winter trees.** More detail on nearby pine foliage, snowy branches and snow-covered trunks. The trunk treatments cover 11 courses and the branch treatments cover eight. Snow Summit retains its darker tree colors. The added branch and trunk detail blends back to the original texture levels at a distance.
 - **Graphics compatibility.** The renderer accepts the additional board-trail and powder textures and applies the HD pack correctly with anisotropic filtering off.
 - **Smaller source art.** Several generation inputs now store the grayscale channels the build uses. Retired swatches have been removed.
+- **Download recovery.** Setup retries interrupted or invalid tool downloads up to three times and verifies the SHA-256 before using each archive.
 - **Setup.** Both Windows installers and RecompLauncher preparation build the updated game from your own supported disc. RecompLauncher preparation has a new revision so existing installations can rebuild.
 
 [See the new Original and HD comparisons](screenshots/hd-pack/README.md#084-winter-trees).
