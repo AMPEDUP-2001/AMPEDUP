@@ -6,7 +6,7 @@ An unofficial static recompilation of the original Xbox version of *Amped: Frees
 
 <a href="https://recomplauncher.com/game/ampedup"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-[Download for Windows](https://github.com/AMPEDUP-2001/AMPEDUP/releases/latest) · [System requirements](#system-requirements) · [Build from source](docs/building.md) · [Release notes](docs/release-0.8.4.md) · [HD comparison gallery](docs/screenshots/hd-pack/README.md) · [Credits](#credits)
+[Download for Windows](https://github.com/AMPEDUP-2001/AMPEDUP/releases/latest) · [Direct launch](#start-directly-from-a-desktop-shortcut) · [System requirements](#system-requirements) · [Build from source](docs/building.md) · [Release notes](docs/release-0.8.4.md) · [HD comparison gallery](docs/screenshots/hd-pack/README.md) · [Credits](#credits)
 
 **On a slower PC?** Open **Options → Graphics → Potato Mode**, switch it on and confirm the restart. If you already use Potato Mode, updating applies the CPU improvements to your current preset. You can turn it off to restore your graphics settings.
 
@@ -39,6 +39,20 @@ Choose a Windows installer from the [0.8.4 release](https://github.com/AMPEDUP-2
 Use your own European multilingual retail disc image. The standalone installers above also accept a rebuilt XISO when it contains the same 610 retail files. Keep the original executables intact when converting or repacking. The reference image has SHA-256 `1DCAF6F4C5385B90987A0DB33CBC34ED408982995DFE3A5B68DCFAD70CA91CB0`. Other disc editions remain unverified. The repository contains the runtime, patch recipes and build tools. Bring your own disc to generate the executable and install game content.
 
 For RecompLauncher, use the Windows x64 ZIP and select the reference XISO or the extracted folder containing `default.xbe` in Easy Setup. Setup downloads the build tools and compiles the game locally. Play opens the game directly and settings, saves, and logs live under `profile/` in the ZIP's installation folder. See [launcher setup details](docs/building.md#package-for-recomplauncher).
+
+## Start directly from a desktop shortcut
+
+Finish installation or RecompLauncher Easy Setup first. Choose your game language once in the launcher or RecompLauncher settings.
+
+To open the game without the extra AMPEDUP! launcher window:
+
+1. Right-click your AMPEDUP! desktop shortcut and open **Properties**. If you need a shortcut, create one for the installed `AMPEDUP!.exe` first.
+2. In **Target**, add a space and `--play` after the closing quotation mark. For example, `"C:\Games\AMPEDUP!\AMPEDUP!.exe" --play`.
+3. Keep **Start in** set to the folder containing `AMPEDUP!.exe`, then select **OK**.
+
+Double-clicking that shortcut now opens the game directly. It still uses your saved language, graphics settings, saves and the normal input and menu fixes.
+
+**Installed through RecompLauncher?** Open the game's installation folder from RecompLauncher and create a Windows shortcut for the `AMPEDUP!.exe` beside `recomplauncher.json`. Add `--play` to that shortcut's Target in the same way. You can then start the prepared game from the desktop. Launching from inside RecompLauncher already passes this option automatically.
 
 ## System requirements
 
