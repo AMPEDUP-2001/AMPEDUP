@@ -5,6 +5,7 @@ $tools = Join-Path $PSScriptRoot 'tool-archives'
 $online = Test-Path -LiteralPath (Join-Path $PSScriptRoot 'download-build-tools.flag') -PathType Leaf
 $archives = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'build-tool-archives.json') -Raw | ConvertFrom-Json
 if ($online) {
+    Add-Type -AssemblyName System.Net.Http
     [void][IO.Directory]::CreateDirectory($tools)
     $ProgressPreference = 'SilentlyContinue'
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -27,7 +28,17 @@ foreach ($item in $archives) {
         }
         & $ReportStatus $message
         try {
-            Invoke-WebRequest -UseBasicParsing -DisableKeepAlive -Uri $item.url -OutFile $partial -TimeoutSec 300
+            $client = [Net.Http.HttpClient]::new()
+            try {
+                $client.Timeout = [TimeSpan]::FromSeconds(300)
+                $client.DefaultRequestHeaders.ConnectionClose = $true
+                $client.DefaultRequestHeaders.UserAgent.ParseAdd('AMPEDUP-Setup/0.8.4')
+                $bytes = $client.GetByteArrayAsync($item.url).GetAwaiter().GetResult()
+                [IO.File]::WriteAllBytes($partial, $bytes)
+            } finally {
+                $client.Dispose()
+                $bytes = $null
+            }
             if ((Get-FileHash -LiteralPath $partial).Hash -ne $item.sha256) {
                 throw "Build tool SHA-256 did not match: $($item.name)."
             }
