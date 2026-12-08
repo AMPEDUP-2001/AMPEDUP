@@ -3084,7 +3084,7 @@ static int tex_upload_scaled(const Stage *t, unsigned f, int algo, struct nvk_im
 
 /* Read a bounded local pack. HD1 carries one added mip per entry. HD2 adds
  * a mip count to each entry and stores the new levels from largest to smallest. */
-#define AMPED_HD_MAX_ENTRIES 23
+#define AMPED_HD_MAX_ENTRIES 34
 #define AMPED_HD_MAX_DIM 512u
 #define AMPED_HD_MAX_FILE (12u + 13u * (16u + 256u * 256u * 161u / 2u))
 
@@ -3115,6 +3115,19 @@ static int amped_hd_opaque_bc1(const uint8_t *bytes, size_t length)
             return 0;
     }
     return 1;
+}
+
+/* Swizzled ARGB is limited to the single-level board trails and powder sprite. */
+static int amped_hd_argb_size(uint32_t w, uint32_t h)
+{
+    return w == h && (w == 64 || w == 128);
+}
+
+static size_t amped_hd_key_size(uint32_t format, uint32_t w, uint32_t h)
+{
+    size_t pixels = (size_t)w * h;
+    if (format == 0x06) return pixels * 4;
+    return format == 0x0E ? pixels : pixels / 2;
 }
 
 static void amped_hd_free(void)
@@ -3153,11 +3166,13 @@ static void amped_hd_load(const char *path)
         unsigned levels = version == 2 ? amped_hd_word(data + pos + 12) : 1u;
         pos += header;
         if (w < 16 || h < 16 || w > AMPED_HD_MAX_DIM || h > AMPED_HD_MAX_DIM
-                || (w & (w - 1)) || (h & (h - 1)) || (format != 0x0C && !(version == 2 && format == 0x0E && levels == 1))
+                || (w & (w - 1)) || (h & (h - 1))
+                || (format != 0x0C && !(version == 2 && levels == 1 &&
+                    (format == 0x0E || (format == 0x06 && amped_hd_argb_size(w, h)))))
                 || levels < 1 || levels > 2
                 || ((w > 256 || h > 256) && (version != 2 || format != 0x0C)))
             goto invalid;
-        size_t original_bytes = format == 0x0E ? (size_t)w * h : (size_t)w * h / 2;
+        size_t original_bytes = amped_hd_key_size(format, w, h);
         size_t replacement_bytes = (size_t)w * h * (levels == 2 ? 80u : 16u);
         if ((size_t)length - pos < original_bytes + replacement_bytes)
             goto invalid;
@@ -3209,16 +3224,21 @@ static int amped_hd_upload(const Stage *t, const uint8_t *bytes, struct nvk_imag
                 amped_hd_load(path);
         }
     }
-    if (!s_hd_count || (t->color != 0x0C && t->color != 0x0E) || t->dims != 2 || t->cube
-            || stage_signed(t) || t->levels < 2
+    if (!s_hd_count || t->dims != 2 || t->cube || stage_signed(t)
             || t->width > AMPED_HD_MAX_DIM || t->height > AMPED_HD_MAX_DIM)
         return 0;
+    if (t->color == 0x06) {
+        if (t->levels != 1 || !amped_hd_argb_size(t->width, t->height))
+            return 0;
+    } else if (t->levels < 2 || (t->color != 0x0C && t->color != 0x0E)) {
+        return 0;
+    }
     for (unsigned i = 0; i < s_hd_count; ++i) {
         uint32_t w = s_hd_entries[i].width, h = s_hd_entries[i].height;
         unsigned added = s_hd_entries[i].levels;
         uint32_t top_w = w << added, top_h = h << added;
         if (t->color != s_hd_entries[i].format || w != t->width || h != t->height || top_w > s_max_dim || top_h > s_max_dim
-                || memcmp(bytes, s_hd_entries[i].original, t->color == 0x0E ? (size_t)w * h : (size_t)w * h / 2))
+                || memcmp(bytes, s_hd_entries[i].original, amped_hd_key_size(t->color, w, h)))
             continue;
         unsigned max_levels = 1;
         for (uint32_t dim = w > h ? w : h; dim > 1u; dim >>= 1)
@@ -5374,13 +5394,14 @@ static VkSampler sampler(const Stage *t, unsigned scale, int add, int force_poin
         mip = 2;
     /* BO-245: an upscaled texture has 'add' levels above the title's; one
      * the title gave one level is blended down to its own size. */
-    if (add && !mip && !pack_mips)
+    if (add && !mip && (!pack_mips || t->levels == 1))
         mip = 2;
     /* Anisotropy only on a mipmapped sampler with a linear minification
      * filter, as asked (RECOMP_GFX_ANISO), within the device's limit. */
     {
         const struct nvk_core *core = nvk_core_get();
-        aniso = (mip && mn && !scale && core && core->max_aniso > 1.0f) ? nv2a_host_aniso() : 1;
+        aniso = (mip && mn && !scale && !(pack_mips && t->levels == 1) && core && core->max_aniso > 1.0f)
+            ? nv2a_host_aniso() : 1;
         if (aniso > 1 && (float)aniso > core->max_aniso)
             aniso = (int)core->max_aniso;
     }
@@ -5390,6 +5411,9 @@ static VkSampler sampler(const Stage *t, unsigned scale, int add, int force_poin
     key |= (uint64_t)aniso << 33;       /* the level is part of the sampler */
     key |= (uint64_t)scale << 40;
     key |= (uint64_t)add << 44 | (uint64_t)pack_mips << 48;
+    /* An enlarged single-level texture clamps to its disc mip. A mip chain
+     * with the same guest filter settings can sample farther down. */
+    key |= (uint64_t)(add && t->levels == 1) << 49;
     for (i = 0; i < s_smp_n; i++)
         if (s_smp[i].key == key) {
             AMPED_SAMPLER_OBSERVE(0);

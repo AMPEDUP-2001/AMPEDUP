@@ -1,12 +1,12 @@
 <p align="center"><img src="docs/ampedup.png" width="112" alt="AMPEDUP! mountain and snowboard emblem"></p>
 
-# AMPEDUP! 0.8.3
+# AMPEDUP! 0.8.4
 
 An unofficial static recompilation of the original Xbox version of *Amped: Freestyle Snowboarding* for Windows x64. It runs the original courses, physics, music and menus using data from your own disc, with optional **21:9 ultrawide gameplay**.
 
 <a href="https://recomplauncher.com/game/ampedup"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-[Download for Windows](https://github.com/AMPEDUP-2001/AMPEDUP/releases/latest) · [System requirements](#system-requirements) · [Build from source](docs/building.md) · [Release notes](docs/release-0.8.3.md) · [HD comparison gallery](docs/screenshots/hd-pack/README.md) · [Credits](#credits)
+[Download for Windows](https://github.com/AMPEDUP-2001/AMPEDUP/releases/latest) · [System requirements](#system-requirements) · [Build from source](docs/building.md) · [Release notes](docs/release-0.8.4.md) · [HD comparison gallery](docs/screenshots/hd-pack/README.md) · [Credits](#credits)
 
 **On a slower PC?** Open **Options → Graphics → Potato Mode**, switch it on and confirm the restart. If you already use Potato Mode, updating applies the CPU improvements to your current preset. You can turn it off to restore your graphics settings.
 
@@ -26,10 +26,10 @@ These are in-game captures at 4× internal resolution. Original is on the left a
 
 ## Play on Windows
 
-Choose a Windows installer from the [0.8.3 release](https://github.com/AMPEDUP-2001/AMPEDUP/releases/tag/v0.8.3).
+Choose a Windows installer from the [0.8.4 release](https://github.com/AMPEDUP-2001/AMPEDUP/releases/tag/v0.8.4).
 
-- **Online** downloads the build tools during setup. [Setup-AMPEDUP-0.8.3-Online.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.8.3/Setup-AMPEDUP-0.8.3-Online.exe)
-- **All-in-one** includes the build tools and installs offline. [Setup-AMPEDUP-0.8.3.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.8.3/Setup-AMPEDUP-0.8.3.exe)
+- **Online** downloads the build tools during setup. [Setup-AMPEDUP-0.8.4-Online.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.8.4/Setup-AMPEDUP-0.8.4-Online.exe)
+- **All-in-one** includes the build tools and installs offline. [Setup-AMPEDUP-0.8.4.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.8.4/Setup-AMPEDUP-0.8.4.exe)
 
 1. Open the installer you downloaded.
 2. Choose your matching XISO, a new installation folder, and whether to create a desktop shortcut.

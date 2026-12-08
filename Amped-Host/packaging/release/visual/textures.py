@@ -130,17 +130,6 @@ def painted_levels(original, artwork):
     return painted, transition
 
 
-def ramp_snow_level(middle, artwork):
-    base = wrap_resize(middle)
-    rgb = np.asarray(base, dtype=np.float32)[..., :3]
-    # The original sidewall is pale snow. Ease grain over its blue-tinted patches.
-    low, high = rgb.min(axis=2), rgb.max(axis=2)
-    snow = np.clip(1 - (high - low) / 26, 0, 1)
-    grain = tile_detail(artwork, base.size, 90, 9.0)
-    delta = np.rint(np.clip(snow * grain, -low, 255 - high))
-    return Image.fromarray((rgb + delta[..., None]).astype(np.uint8)).convert("RGBA")
-
-
 def replace_texture(original, detail):
     original_middle = wrap_resize(original)
     reference = np.asarray(wrap_resize(original_middle), dtype=np.float32)[..., :3]

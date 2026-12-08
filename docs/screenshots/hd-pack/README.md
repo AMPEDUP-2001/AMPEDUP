@@ -50,3 +50,15 @@ Snow leaving the board stays visible against the track during a turn. The first 
 | Nixon JibFest | [Woven finish net](nixon-jibfest-finish-net.png) · [Painted obstacle](nixon-jibfest-painted-obstacle.png) |
 
 Choose **Options → Graphics → Course textures → HD Pack** and confirm the restart. A fresh installation starts in Original.
+
+<a id="084-winter-trees"></a>
+
+## 0.8.4 winter trees
+
+The new close texture levels keep the original tree silhouettes and return to the original texture levels at a distance. These comparison sheets show the original materials beside the new close detail.
+
+![Snow Summit snow-covered trunks, original and HD](snow-summit-snow-on-trunks.jpg)
+
+![Nixon JibFest snow-covered trunks, original and HD](nixon-snow-on-trunks.jpg)
+
+![Gunny's Gulch snowy branches, original and HD](gunny-snow-covered-branches.jpg)
