@@ -1,4 +1,4 @@
-AMPEDUP! 0.8.4 - WINDOWS
+AMPEDUP! 0.9 - WINDOWS
 
 Requirements: 64-bit Windows 10/11, a Vulkan-capable GPU and current driver,
 about 6 GB of free space for installation and compilation, and your matching
@@ -37,6 +37,18 @@ a folder with MP3, FLAC, WAV, or Ogg Vorbis files. After restart it appears
 as a genre. Toggle it with X, then accept with A and use Save As Defaults.
 
 Saves, settings and logs are in the installed folder's profile subfolder.
+For standalone updates, use the launcher's Updates button to open the latest
+release and download Update-AMPEDUP.exe. Select your existing installation
+folder and press Update. A healthy installation does not need the ISO again.
+The updater verifies the retained disc files, builds the new release locally,
+and keeps saves, settings, custom music and unknown user files in place. Build
+tools may be downloaded the first time and are cached for later updates.
+Close the game before updating and allow several minutes for compilation.
+If an update is interrupted, start the launcher or run the updater again to
+recover. Changed program files are backed up in a .ampedup-update-*
+folder; keep it if recovery reports a problem. RecompLauncher installations
+must be updated through RecompLauncher instead of the standalone updater.
+
 Back up profile before moving or removing the installation. The profile is not
 automatically imported from a previous diagnostic build. To uninstall, close
 the game, back up profile if desired, delete the installation folder and its

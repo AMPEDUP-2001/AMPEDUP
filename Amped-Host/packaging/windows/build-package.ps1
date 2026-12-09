@@ -6,7 +6,9 @@ param(
     [string]$ToolArchives,
     [switch]$Online,
     [switch]$RecompLauncher,
-    [switch]$SnowGather = $true
+    [switch]$SnowGather = $true,
+    [switch]$PreviewSource,
+    [ValidatePattern('^\d+\.\d+\.\d+\.\d+$')][string]$ReleaseVersion
 )
 $ErrorActionPreference = 'Stop'
 $hostDir = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
@@ -63,7 +65,7 @@ Copy-Item (Join-Path $PSScriptRoot 'game-language.ps1') $payload
 Copy-Item (Join-Path $PSScriptRoot 'prepare-assets.ps1') $payload
 Copy-Item (Join-Path $PSScriptRoot 'hud-patches.json') $payload
 if ($sourceSetup) {
-    & (Join-Path $PSScriptRoot 'stage-build-tools.ps1') -Bundle $target -Archives $archiveRoot -WindowsDeps $winDeps -Online:$Online
+    & (Join-Path $PSScriptRoot 'stage-build-tools.ps1') -Bundle $target -Archives $archiveRoot -WindowsDeps $winDeps -Online:$Online -PreviewSource:$PreviewSource
 } else {
     Copy-Item -LiteralPath $exe -Destination (Join-Path $payload 'Amped-Host\bin\amped_recomp.exe')
     $pack = Join-Path (Split-Path -Parent $exe) 'snow-summit-visible.ahd'
@@ -92,9 +94,16 @@ foreach ($component in @('dejavu\LICENSE.txt','roboto_condensed\OFL.txt','smaa\L
 Copy-Item (Join-Path $winDeps 'glslang-src\LICENSE.txt') (Join-Path $payload 'notices\glslang-LICENSE.txt')
 Copy-Item (Join-Path $winDeps 'glslang-src\LICENSES') (Join-Path $payload 'notices\glslang-LICENSES') -Recurse
 $bootstrap = Join-Path $PSScriptRoot 'Bootstrap.cs'
+$versionedBootstrap = $null
+if ($ReleaseVersion) {
+    $versionedBootstrap = Join-Path ([IO.Path]::GetTempPath()) ('AMPEDUP-Bootstrap-' + [Guid]::NewGuid().ToString('N') + '.cs')
+    $text = (Get-Content -LiteralPath $bootstrap -Raw) -replace '(Assembly(?:File)?Version\(")[^"]+("\))', ('${1}' + $ReleaseVersion + '${2}')
+    [IO.File]::WriteAllText($versionedBootstrap, $text)
+    $bootstrap = $versionedBootstrap
+}
 $common = @('/nologo', '/target:winexe', '/platform:x64', '/optimize+', "/win32icon:$icon",
     '/reference:System.Windows.Forms.dll', '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll')
-& $csc @common "/out:$payload\AMPEDUP!.exe" $bootstrap
+& $csc @common "/resource:$PSScriptRoot\update-core.ps1,AMPEDUP.Recovery.ps1" "/out:$payload\AMPEDUP!.exe" $bootstrap
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile the game launcher.' }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 if ($RecompLauncher) {
@@ -103,15 +112,51 @@ if ($RecompLauncher) {
     Copy-Item -LiteralPath (Join-Path $hostDir '../recomplauncher.json') -Destination $package
     [IO.File]::WriteAllText((Join-Path $package 'portable.txt'), '')
 } else {
+    if ($sourceSetup) {
+        # A small source-only updater accompanies either setup edition. Build
+        # tools are downloaded on demand; no user disc files/native game build.
+        $updateRoot = Join-Path $target 'updater-input'
+        [void][IO.Directory]::CreateDirectory($updateRoot)
+        foreach ($name in @('payload','source.zip','source-revision.txt','build-from-disc.ps1','get-build-tools.ps1','build-tool-archives.json','windows-deps','disc-manifest.json','ampedup.ico')) {
+            Copy-Item -LiteralPath (Join-Path $target $name) -Destination $updateRoot -Recurse
+        }
+        foreach ($name in @('update.ps1','update-core.ps1','update-wizard.ps1')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $updateRoot }
+        [IO.File]::WriteAllText((Join-Path $updateRoot 'download-build-tools.flag'), '')
+        $inputs = @(Get-ChildItem -LiteralPath $updateRoot -File -Recurse | Sort-Object FullName | ForEach-Object {
+            @{ path = $_.FullName.Substring($updateRoot.Length + 1).Replace('\','/'); sha256 = (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant() }
+        })
+        $recipeText = ($inputs | ForEach-Object { $_.path + ':' + $_.sha256 }) -join "`n"
+        $hasher = [Security.Cryptography.SHA256]::Create()
+        try { $recipe = ([BitConverter]::ToString($hasher.ComputeHash([Text.Encoding]::UTF8.GetBytes($recipeText)))).Replace('-','').ToLowerInvariant() }
+        finally { $hasher.Dispose() }
+        $version = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $payload 'AMPEDUP!.exe')).Version.ToString()
+        @{ schema = 1; version = $version; recipe = $recipe; preview = [bool]$PreviewSource; inputs = $inputs } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $updateRoot 'update-release.json') -Encoding UTF8
+        $updateZip = Join-Path $target ('update-' + [Guid]::NewGuid().ToString('N') + '.zip')
+        try {
+            [IO.Compression.ZipFile]::CreateFromDirectory($updateRoot, $updateZip, [IO.Compression.CompressionLevel]::Optimal, $false)
+            & $csc @common "/resource:$updateZip,AMPEDUP.Update.zip" "/out:$target\Update-AMPEDUP.exe" $bootstrap
+            if ($LASTEXITCODE -ne 0) { throw 'Could not compile the standalone updater.' }
+        } finally {
+            if (Test-Path -LiteralPath $updateZip -PathType Leaf) { [IO.File]::Delete($updateZip) }
+        }
+        # updater-input is owned by this newly created package, never an install.
+        [IO.Directory]::Delete($updateRoot, $true)
+    }
     $bundle = Join-Path (Split-Path -Parent $target) ($PackageName + '-' + [Guid]::NewGuid().ToString('N') + '.zip')
     try {
+        # Ship the updater separately, without embedding a second copy in Setup.
+        $updater = Join-Path $target 'Update-AMPEDUP.exe'
+        $separateUpdater = $package + '-Update-AMPEDUP.exe'
+        if (Test-Path -LiteralPath $updater) { [IO.File]::Move($updater, $separateUpdater) }
         [IO.Compression.ZipFile]::CreateFromDirectory($target, $bundle, [IO.Compression.CompressionLevel]::Optimal, $false)
         & $csc @common "/resource:$bundle,AMPEDUP.Setup.zip" "/out:$target\Setup-AMPEDUP.exe" $bootstrap
         if ($LASTEXITCODE -ne 0) { throw 'Could not compile the standalone setup.' }
     } finally {
         if (Test-Path -LiteralPath $bundle -PathType Leaf) { Remove-Item -LiteralPath $bundle }
+        if (Test-Path -LiteralPath ($package + '-Update-AMPEDUP.exe')) { [IO.File]::Move(($package + '-Update-AMPEDUP.exe'), (Join-Path $target 'Update-AMPEDUP.exe')) }
     }
 }
+if ($versionedBootstrap) { [IO.File]::Delete($versionedBootstrap) }
 $files = @(Get-ChildItem -LiteralPath $package -Recurse -File | Sort-Object FullName | ForEach-Object {
     @{ path = $_.FullName.Substring($package.Length + 1).Replace('\','/'); size = $_.Length; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
 })

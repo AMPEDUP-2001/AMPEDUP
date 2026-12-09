@@ -449,7 +449,7 @@ class FunctionTranslator:
                 if not raw_bytes:
                     continue
                 instructions = self.disasm.disassemble_function(
-                    raw_bytes, caller, end)
+                    raw_bytes, caller, end, cache=True)
             for lower, upper in self._find_static_indirect_ranges(instructions):
                 targets = self._read_static_callback_table(
                     lower, upper, original_starts)
@@ -1921,7 +1921,8 @@ class FunctionTranslator:
 
         # Disassemble
         instructions = (recovered["instructions"] if recovered else
-                        self.disasm.disassemble_function(raw_bytes, start, end))
+                        self.disasm.disassemble_function(raw_bytes, start, end,
+                                                          cache=True))
         if not instructions:
             return [], []
         authoritative_jump_tables = self._authoritative_jump_tables(
@@ -1949,7 +1950,7 @@ class FunctionTranslator:
                     break
                 resync.update(new_missing)
                 instructions = self.disasm.disassemble_function(
-                    raw_bytes, start, end, resync=resync)
+                    raw_bytes, start, end, resync=resync, cache=True)
                 if not instructions:
                     return [], []
                 (imm_refs, computed_jump_edges, debug_slide_int3s,

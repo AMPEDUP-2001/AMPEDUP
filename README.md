@@ -1,12 +1,14 @@
 <p align="center"><img src="docs/ampedup.png" width="112" alt="AMPEDUP! mountain and snowboard emblem"></p>
 
-# AMPEDUP! 0.8.4
+# AMPEDUP! 0.9
 
 An unofficial static recompilation of the original Xbox version of *Amped: Freestyle Snowboarding* for Windows x64. It runs the original courses, physics, music and menus using data from your own disc, with optional **21:9 ultrawide gameplay**.
 
 <a href="https://recomplauncher.com/game/ampedup"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-[Download for Windows](https://github.com/AMPEDUP-2001/AMPEDUP/releases/latest) · [Direct launch](#start-directly-from-a-desktop-shortcut) · [System requirements](#system-requirements) · [Build from source](docs/building.md) · [Release notes](docs/release-0.8.4.md) · [HD comparison gallery](docs/screenshots/hd-pack/README.md) · [Credits](#credits)
+[Download for Windows](https://github.com/AMPEDUP-2001/AMPEDUP/releases/latest) · [Updating](#update-an-existing-installation) · [Direct launch](#start-directly-from-a-desktop-shortcut) · [System requirements](#system-requirements) · [Build from source](docs/building.md) · [Release notes](docs/release-0.9.md) · [HD comparison gallery](docs/screenshots/hd-pack/README.md) · [Credits](#credits)
+
+**New in 0.9:** CPU work is reduced in texture preparation, shader constant uploads and interrupt handling. Source generation also reuses decoded functions. Standalone installations can use a separate updater that preserves game files and player data. These are measured improvements to specific operations, rather than a promise of higher FPS on every PC. [Changes and validation limits](docs/release-0.9.md).
 
 **On a slower PC?** Open **Options → Graphics → Potato Mode**, switch it on and confirm the restart. If you already use Potato Mode, updating applies the CPU improvements to your current preset. You can turn it off to restore your graphics settings.
 
@@ -26,10 +28,10 @@ These are in-game captures at 4× internal resolution. Original is on the left a
 
 ## Play on Windows
 
-Choose a Windows installer from the [0.8.4 release](https://github.com/AMPEDUP-2001/AMPEDUP/releases/tag/v0.8.4).
+Choose a Windows installer from the [0.9 release](https://github.com/AMPEDUP-2001/AMPEDUP/releases/tag/v0.9).
 
-- **Online** downloads the build tools during setup. [Setup-AMPEDUP-0.8.4-Online.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.8.4/Setup-AMPEDUP-0.8.4-Online.exe)
-- **All-in-one** includes the build tools and installs offline. [Setup-AMPEDUP-0.8.4.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.8.4/Setup-AMPEDUP-0.8.4.exe)
+- **Online** downloads the build tools during setup. [Setup-AMPEDUP-0.9-Online.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.9/Setup-AMPEDUP-0.9-Online.exe)
+- **All-in-one** includes the build tools and installs offline. [Setup-AMPEDUP-0.9.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.9/Setup-AMPEDUP-0.9.exe)
 
 1. Open the installer you downloaded.
 2. Choose your matching XISO, a new installation folder, and whether to create a desktop shortcut.
@@ -39,6 +41,14 @@ Choose a Windows installer from the [0.8.4 release](https://github.com/AMPEDUP-2
 Use your own European multilingual retail disc image. The standalone installers above also accept a rebuilt XISO when it contains the same 610 retail files. Keep the original executables intact when converting or repacking. The reference image has SHA-256 `1DCAF6F4C5385B90987A0DB33CBC34ED408982995DFE3A5B68DCFAD70CA91CB0`. Other disc editions remain unverified. The repository contains the runtime, patch recipes and build tools. Bring your own disc to generate the executable and install game content.
 
 For RecompLauncher, use the Windows x64 ZIP and select the reference XISO or the extracted folder containing `default.xbe` in Easy Setup. Setup downloads the build tools and compiles the game locally. Play opens the game directly and settings, saves, and logs live under `profile/` in the ZIP's installation folder. See [launcher setup details](docs/building.md#package-for-recomplauncher).
+
+## Update an existing installation
+
+**Standalone installation:** download [Update-AMPEDUP-0.9.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.9/Update-AMPEDUP-0.9.exe), close the game, and select your existing folder containing `AMPEDUP!.exe`. Healthy supported installations do not need the ISO again. The updater verifies the retained disc files, compiles the new release and preserves saves, settings, custom music and unknown user files. It keeps rollback copies of changed program files and can recover an interrupted update.
+
+The first update may download build tools; matching tool archives are cached for later updates. Updating still takes several minutes for local compilation. The standalone launcher's **Updates** button opens the latest release page; it does not install updates in the background. [Updater and recovery details](docs/STANDALONE-UPDATER.md).
+
+**RecompLauncher installation:** use RecompLauncher's Update action instead. Version 0.9 has a new preparation revision, so run Easy Setup with your supported ISO or extracted folder when requested. Your `profile/` remains outside the rebuilt runtime. Discover can take time to show a new GitHub release. The standalone updater deliberately refuses managed installations.
 
 ## Start directly from a desktop shortcut
 

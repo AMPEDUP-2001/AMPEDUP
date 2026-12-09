@@ -56,10 +56,17 @@ The download URLs and SHA-256 hashes are listed in
 For the all-in-one build, put the LLVM-MinGW zip in `windows-deps/dl/` and
 the other listed files in the directory passed to `-ToolArchives`.
 
+Both source-based standalone package modes also produce `Update-AMPEDUP.exe`.
+Upload the updater from the Online package as a separate versioned release asset,
+alongside the two setup editions. It reuses an existing installation's verified
+disc files and cached tools, preserving the profile instead of starting setup
+again. See [standalone update and recovery details](STANDALONE-UPDATER.md).
+Local `-PreviewSource` packages are for QA only and must not be published.
+
 ## Package for RecompLauncher
 
 ```powershell
-./Amped-Host/packaging/windows/build-package.ps1 -PackageName AMPEDUP-0.7.1-RecompLauncher -DependencyRoot C:/AmpedDeps -RecompLauncher
+./Amped-Host/packaging/windows/build-package.ps1 -PackageName AMPEDUP-0.9-RecompLauncher -DependencyRoot C:/AmpedDeps -RecompLauncher
 ```
 
 This produces a Windows x64 ZIP with `recomplauncher.json` beside

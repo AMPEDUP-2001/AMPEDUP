@@ -67,8 +67,20 @@ $play.Add_Click({
     } catch { [Windows.Forms.MessageBox]::Show($form, $_.Exception.Message, 'AMPEDUP!', 'OK', 'Error') | Out-Null }
 })
 $form.Controls.Add($play)
+$updates = New-LauncherButton 'Updates' 229 165
+$updates.Add_Click({
+    try { Start-Process 'https://github.com/AMPEDUP-2001/AMPEDUP/releases/latest' | Out-Null }
+    catch { [void][Windows.Forms.MessageBox]::Show($form, $_.Exception.Message, 'AMPEDUP!', 'OK', 'Error') }
+})
+if ($Managed -or $env:RECOMPLAUNCHER -eq '1' -or (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'recomplauncher.json'))) {
+    $updates.Text = 'Launcher updates'; $updates.Enabled = $false
+}
+$tip = New-Object Windows.Forms.ToolTip
+$tip.SetToolTip($updates, 'Standalone: download Update-AMPEDUP.exe from the latest release. RecompLauncher manages its own updates.')
+$form.Controls.Add($updates)
 $close = New-LauncherButton 'Close' 420 115
 $close.Add_Click({ $form.Close() }); $form.Controls.Add($close)
 $form.AcceptButton = $play; $form.CancelButton = $close
 [void]$form.ShowDialog()
 $form.Dispose()
+$tip.Dispose()

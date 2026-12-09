@@ -231,19 +231,89 @@ size_t nv2a_tex_texels(uint32_t w, uint32_t h, uint32_t levels)
     return n;
 }
 
+/* The same integer expansion and rounding as d3d8_dxt_decode_texel. A
+ * texture upload visits every pixel, so share each block's palettes. */
+static uint32_t dxt_mix_rgb(uint32_t a, uint32_t b,
+                            uint32_t wa, uint32_t wb, uint32_t divisor)
+{
+    uint32_t rgb = 0;
+    for (unsigned shift = 0; shift < 24; shift += 8)
+        rgb |= ((wa * ((a >> shift) & 255u) +
+                 wb * ((b >> shift) & 255u)) / divisor) << shift;
+    return rgb;
+}
+
+static void decode_dxt_tile(const uint8_t *data, uint32_t fmt, uint32_t tile[16])
+{
+    const uint8_t *color = data + (fmt == 0x0Cu ? 0 : 8);
+    uint32_t endpoints[2], palette[4], selectors = 0;
+    uint32_t alpha_palette[8] = {0};
+    uint64_t alpha_selectors = 0;
+    int transparent_mode;
+    for (unsigned k = 0; k < 2; k++) {
+        uint32_t v = (uint32_t)color[k * 2] | ((uint32_t)color[k * 2 + 1] << 8);
+        endpoints[k] = v;
+        palette[k] = (d3d8_expand_channel((v >> 11) & 31u, 5) << 16)
+                   | (d3d8_expand_channel((v >> 5) & 63u, 6) << 8)
+                   | d3d8_expand_channel(v & 31u, 5);
+    }
+    transparent_mode = fmt == 0x0Cu && endpoints[0] <= endpoints[1];
+    palette[2] = transparent_mode ? dxt_mix_rgb(palette[0], palette[1], 1, 1, 2)
+                                 : dxt_mix_rgb(palette[0], palette[1], 2, 1, 3);
+    palette[3] = transparent_mode ? 0 : dxt_mix_rgb(palette[0], palette[1], 1, 2, 3);
+    for (unsigned k = 0; k < 4; k++)
+        selectors |= (uint32_t)color[4 + k] << (8 * k);
+    if (fmt == 0x0Eu) {
+        for (unsigned k = 0; k < 8; k++)
+            alpha_selectors |= (uint64_t)data[k] << (8 * k);
+    } else if (fmt == 0x0Fu) {
+        unsigned denominator = data[0] > data[1] ? 7 : 5;
+        alpha_palette[0] = data[0];
+        alpha_palette[1] = data[1];
+        for (unsigned k = 2; k <= denominator; k++)
+            alpha_palette[k] = ((denominator + 1u - k) * data[0] +
+                                (k - 1u) * data[1]) / denominator;
+        if (denominator == 5) {
+            alpha_palette[6] = 0;
+            alpha_palette[7] = 255;
+        }
+        for (unsigned k = 0; k < 6; k++)
+            alpha_selectors |= (uint64_t)data[2 + k] << (8 * k);
+    }
+    for (unsigned k = 0; k < 16; k++) {
+        unsigned index = (selectors >> (2 * k)) & 3u;
+        uint32_t alpha = transparent_mode && index == 3 ? 0 : 255;
+        if (fmt == 0x0Eu)
+            alpha = ((alpha_selectors >> (4 * k)) & 15u) * 17u;
+        else if (fmt == 0x0Fu)
+            alpha = alpha_palette[(alpha_selectors >> (3 * k)) & 7u];
+        tile[k] = (alpha << 24) | palette[index];
+    }
+}
+
 uint32_t nv2a_tex_decode_level(const uint8_t *mem, uint32_t fmt, uint32_t w,
                                uint32_t h, const uint32_t *pal,
                                uint32_t pal_len, uint32_t *out)
 {
     uint32_t x, y, bb = d3d8_format_dxt_block_bytes(fmt);
     if (bb) {
-        for (y = 0; y < h; y++)
-            for (x = 0; x < w; x++) {
-                uint32_t argb = 0;
-                d3d8_dxt_decode_texel(mem, fmt, x, y, w, &argb);
-                out[(size_t)y * w + x] = argb;
+        /* Copy only the visible rectangle of edge blocks and small mips. */
+        uint32_t columns = (w + 3u) / 4u, rows = (h + 3u) / 4u;
+        for (uint32_t by = 0; by < rows; by++) {
+            for (uint32_t bx = 0; bx < columns; bx++) {
+                uint32_t tile[16];
+                const uint8_t *block = mem + ((size_t)by * columns + bx) * bb;
+                decode_dxt_tile(block, fmt, tile);
+                uint32_t visible_w = w - bx * 4u;
+                uint32_t visible_h = h - by * 4u;
+                if (visible_w > 4u) visible_w = 4u;
+                if (visible_h > 4u) visible_h = 4u;
+                for (y = 0; y < visible_h; y++)
+                    for (x = 0; x < visible_w; x++)
+                        out[(size_t)(by * 4u + y) * w + bx * 4u + x] = tile[y * 4u + x];
             }
-        return ((w + 3u) / 4u) * ((h + 3u) / 4u) * bb;
+        }
+        return columns * rows * bb;
     } else {
         uint32_t mx, my, lin = nv2a_tex_linear_twin(fmt);
         xbox_swizzle_masks(w, h, &mx, &my);

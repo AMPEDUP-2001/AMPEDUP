@@ -1836,7 +1836,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
         for (size_t i = 0; i < sizeof(NV2A_ACK) / sizeof(NV2A_ACK[0]); i++) {
             volatile uint32_t *r =
                 (volatile uint32_t *)((char *)regs + NV2A_ACK[i].offset);
-            uint32_t mask = NV2A_ACK[i].busy_mask;
+            uint32_t mask = NV2A_ACK[i].busy_mask, vblank = 0, value;
             if (NV2A_ACK[i].offset == NV2A_KICK_REG && g_kick_fast)
                 continue;               /* kick_ack, below */
             /* Once the vblank is delivered its two bits belong to the
@@ -1845,15 +1845,21 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
              * vblank and the DPC's read of PMC_INTR_0 took the vblank away
              * from the DPC: no ack, no count, and the title's present at
              * vblank slipped a frame. */
-            if (xbox_VblankAckHeld()) {
-                if (NV2A_ACK[i].offset == NV2A_ACK_PMC_INTR_0)
-                    mask &= ~NV2A_ACK_PMC_INTR_PCRTC;
-                else if (NV2A_ACK[i].offset == NV2A_ACK_PCRTC_INTR_0)
-                    mask &= ~NV2A_ACK_PCRTC_INTR_VBLANK;
-            }
+            if (NV2A_ACK[i].offset == NV2A_ACK_PMC_INTR_0)
+                vblank = NV2A_ACK_PMC_INTR_PCRTC;
+            else if (NV2A_ACK[i].offset == NV2A_ACK_PCRTC_INTR_0)
+                vblank = NV2A_ACK_PCRTC_INTR_VBLANK;
+            value = *r;
+            if (!(value & mask))
+                continue;
+            /* Query only for an observed vblank bit, independently for each
+             * register. Never clear a vblank bit raised after this snapshot.
+             * The timeout clock and the kick/polling policy stay unchanged. */
+            if (!(value & vblank) || xbox_VblankAckHeld())
+                mask &= ~vblank;
             /* Interlocked: the vblank-ack thread and the guest change other
              * bits of the same word meanwhile. */
-            if (*r & mask) {
+            if (value & mask) {
                 InterlockedAnd((volatile LONG *)r, (LONG)~mask);
                 if (NV2A_ACK[i].offset == NV2A_KICK_REG)
                     kick_cleared(nv2a_pb_now_ns());

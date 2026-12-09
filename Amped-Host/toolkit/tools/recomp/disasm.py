@@ -158,6 +158,7 @@ class Disassembler:
         self._cs = Cs(CS_ARCH_X86, CS_MODE_32)
         self._cs.detail = True
         _init_reg_names(self._cs)
+        self._functions = {}
 
     def _decode_instruction(self, cs_insn):
         """Convert one Capstone instruction into the translator model."""
@@ -200,7 +201,8 @@ class Disassembler:
 
         return insn
 
-    def disassemble_function(self, raw_bytes, start_va, end_va, resync=None):
+    def disassemble_function(self, raw_bytes, start_va, end_va, resync=None,
+                             cache=False):
         """
         Disassemble bytes for a single function.
         Returns list of Instruction objects.
@@ -223,6 +225,20 @@ class Disassembler:
         size = end_va - start_va
         if size <= 0 or size > len(raw_bytes):
             return []
+
+        if not cache:
+            return self._disassemble_function(raw_bytes, start_va, end_va, resync)
+        # Bytes and resync points are part of the key: a later pass may extend
+        # a function or discover an instruction inside a previous encoding.
+        points = tuple(sorted(resync or ()))
+        key = (start_va, bytes(raw_bytes[:size]), points)
+        if key not in self._functions:
+            self._functions[key] = self._disassemble_function(
+                raw_bytes, start_va, end_va, points)
+        return list(self._functions[key])
+
+    def _disassemble_function(self, raw_bytes, start_va, end_va, resync):
+        size = end_va - start_va
 
         decoded = {}
         for cs_insn in self._cs.disasm(raw_bytes[:size], start_va):

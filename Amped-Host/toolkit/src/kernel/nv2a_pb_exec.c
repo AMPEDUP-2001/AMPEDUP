@@ -6738,8 +6738,19 @@ uint32_t nv2a_pb_exec_bulk(uint32_t method, int noninc,
                 count = remaining;
         }
         const uint32_t step = noninc ? 0 : 4;
-        for (uint32_t i = 0; i < count; ++i)
-            vsh_constant_word(method + i * step, params[i]);
+        uint32_t component = ((method - NV097_SET_TRANSFORM_CONSTANT_M) / 4) & 3u;
+        if (!noninc && s_vsh.cload < NV2A_VSH_CONSTANTS &&
+            count <= (NV2A_VSH_CONSTANTS - s_vsh.cload) * 4u - component) {
+            /* Increasing methods cycle components 0..3, advancing cload only
+             * after component 3. Preserve that method-based cursor, including
+             * a packet beginning partway through a row. */
+            memcpy(&s_vsh.c[s_vsh.cload][component], params, (size_t)count * 4u);
+            s_vsh.cload += (component + count) / 4u;
+            s_vsh.const_dwords += count;
+        } else {
+            for (uint32_t i = 0; i < count; ++i)
+                vsh_constant_word(method + i * step, params[i]);
+        }
     } else {
         return 0;
     }
