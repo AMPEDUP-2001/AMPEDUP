@@ -121,7 +121,7 @@ $timer.Add_Tick({
         if ($status.Text -notlike 'ERROR:*') { $status.Text = 'Installation failed. The installation log is at: ' + $script:errorFile }
         $status.ForeColor = [Drawing.Color]::LightCoral
         if (-not $script:selfTest) { [Windows.Forms.MessageBox]::Show($form, $status.Text, 'AMPEDUP! setup failed', 'OK', 'Error') | Out-Null }
-        else { $script:selfTestFailed = $true; Write-Output $status.Text; $form.Close() }
+        else { $script:selfTestFailed = $true; [Console]::Error.WriteLine($status.Text); Write-Output $status.Text; $form.Close() }
         $iso.Enabled = $true; $destination.Enabled = $true; $browseIso.Enabled = $true
         $browseDestination.Enabled = $true; $shortcut.Enabled = $true; $install.Enabled = $true
         return
@@ -182,7 +182,7 @@ $install.Add_Click({
     } catch {
         $status.ForeColor = [Drawing.Color]::LightCoral
         $status.Text = $_.Exception.Message
-        if ($script:selfTest) { $script:selfTestFailed = $true; Write-Output $status.Text; $form.Close() }
+        if ($script:selfTest) { $script:selfTestFailed = $true; [Console]::Error.WriteLine($status.Text); Write-Output $status.Text; $form.Close() }
     }
 })
 $cancel.Add_Click({ $form.Close() })
