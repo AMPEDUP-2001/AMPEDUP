@@ -79,6 +79,23 @@ else()
         # The pushbuffer executor's Vulkan backend (RECOMP_PB_BACKEND=vulkan),
         # its device (shared with the window's swapchain) and glslang.
         target_sources(xbox_d3d8 PRIVATE nv2a_vk_core.c nv2a_vk_glsl.c nv2a_pb_vulkan.c amped_gather_trace.c amped_gather_fast.c)
+        option(AMPED_TEMPORAL_SDK "Isolated experimental DLSS/FSR bridge" OFF)
+        if(AMPED_TEMPORAL_SDK)
+            if(NOT WIN32)
+                message(FATAL_ERROR "The experimental SDK loader is Windows-only")
+            endif()
+            set(AMPED_STREAMLINE_SDK "" CACHE PATH "External Streamline SDK root")
+            set(AMPED_FSR_SDK "" CACHE PATH "External FSR SDK root")
+            if(NOT EXISTS "${AMPED_STREAMLINE_SDK}/include/sl.h" OR
+               NOT EXISTS "${AMPED_FSR_SDK}/Kits/FidelityFX/api/include/ffx_api.h")
+                message(FATAL_ERROR "Explicit external SDK roots are required")
+            endif()
+            target_sources(xbox_d3d8 PRIVATE nv2a_temporal_sdk.cpp)
+            target_compile_definitions(xbox_d3d8 PRIVATE AMPED_TEMPORAL_SDK=1)
+            target_include_directories(xbox_d3d8 PRIVATE "${AMPED_STREAMLINE_SDK}/include"
+                "${AMPED_FSR_SDK}/Kits/FidelityFX/api/include"
+                "${AMPED_FSR_SDK}/Kits/FidelityFX/upscalers/include")
+        endif()
         # For a title's own sources too (its default backend).
         target_compile_definitions(xbox_d3d8 PUBLIC XBOXRECOMP_HAVE_VULKAN=1)
         target_include_directories(xbox_d3d8 PRIVATE
@@ -121,7 +138,8 @@ else()
         # A static glslang (the Steam Runtime SDK's) is C++: its runtime
         # comes with it, as this C program's link would not add it.
         # The GLSL emitters' output through glslang (no device needed).
-        if(NOT WIN32)
+        option(XBOXRECOMP_TEMPORAL_TESTS "Build temporal shader compiler tests on Windows" OFF)
+        if(NOT WIN32 OR XBOXRECOMP_TEMPORAL_TESTS)
             add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../tests/d3d8_glsl_split
                              ${CMAKE_CURRENT_BINARY_DIR}/d3d8_glsl_split)
         endif()

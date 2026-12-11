@@ -1,14 +1,14 @@
 <p align="center"><img src="docs/ampedup.png" width="112" alt="AMPEDUP! mountain and snowboard emblem"></p>
 
-# AMPEDUP! 0.9
+# AMPEDUP! 0.9.5
 
 An unofficial static recompilation of the original Xbox version of *Amped: Freestyle Snowboarding* for Windows x64. It runs the original courses, physics, music and menus using data from your own disc, with optional **21:9 ultrawide gameplay**.
 
 <a href="https://recomplauncher.com/game/ampedup"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-[Download for Windows](https://github.com/AMPEDUP-2001/AMPEDUP/releases/latest) · [Updating](#update-an-existing-installation) · [Direct launch](#start-directly-from-a-desktop-shortcut) · [System requirements](#system-requirements) · [Build from source](docs/building.md) · [Release notes](docs/release-0.9.md) · [HD comparison gallery](docs/screenshots/hd-pack/README.md) · [Credits](#credits)
+[Download for Windows](https://github.com/AMPEDUP-2001/AMPEDUP/releases/latest) · [Updating](#update-an-existing-installation) · [Direct launch](#start-directly-from-a-desktop-shortcut) · [System requirements](#system-requirements) · [Build from source](docs/building.md) · [Release notes](docs/release-0.9.5.md) · [HD comparison gallery](docs/screenshots/hd-pack/README.md) · [Credits](#credits)
 
-**New in 0.9:** CPU work is reduced in texture preparation, shader constant uploads and interrupt handling. Source generation also reuses decoded functions. Standalone installations can use a separate updater that preserves game files and player data. These are measured improvements to specific operations, rather than a promise of higher FPS on every PC. [Changes and validation limits](docs/release-0.9.md).
+**New in 0.9.5** — The Graphics menu adds 5× and 6× resolution, NVIDIA DLAA, DLSS Performance, FSR Performance, per-pixel motion blur and rider-focused depth of field. Native rendering remains the default. [Release notes and Snow Summit test results](docs/release-0.9.5.md).
 
 **On a slower PC?** Open **Options → Graphics → Potato Mode**, switch it on and confirm the restart. If you already use Potato Mode, updating applies the CPU improvements to your current preset. You can turn it off to restore your graphics settings.
 
@@ -28,10 +28,10 @@ These are in-game captures at 4× internal resolution. Original is on the left a
 
 ## Play on Windows
 
-Choose a Windows installer from the [0.9 release](https://github.com/AMPEDUP-2001/AMPEDUP/releases/tag/v0.9).
+Choose a Windows installer from the [0.9.5 release](https://github.com/AMPEDUP-2001/AMPEDUP/releases/tag/v0.9.5).
 
-- **Online** downloads the build tools during setup. [Setup-AMPEDUP-0.9-Online.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.9/Setup-AMPEDUP-0.9-Online.exe)
-- **All-in-one** includes the build tools and installs offline. [Setup-AMPEDUP-0.9.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.9/Setup-AMPEDUP-0.9.exe)
+- **Online** downloads the build tools during setup. [Setup-AMPEDUP-0.9.5-Online.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.9.5/Setup-AMPEDUP-0.9.5-Online.exe)
+- **All-in-one** includes the build tools and installs offline. [Setup-AMPEDUP-0.9.5.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.9.5/Setup-AMPEDUP-0.9.5.exe)
 
 1. Open the installer you downloaded.
 2. Choose your matching XISO, a new installation folder, and whether to create a desktop shortcut.
@@ -44,11 +44,11 @@ For RecompLauncher, use the Windows x64 ZIP and select the reference XISO or the
 
 ## Update an existing installation
 
-**Standalone installation:** download [Update-AMPEDUP-0.9.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.9/Update-AMPEDUP-0.9.exe), close the game, and select your existing folder containing `AMPEDUP!.exe`. Healthy supported installations do not need the ISO again. The updater verifies the retained disc files, compiles the new release and preserves saves, settings, custom music and unknown user files. It keeps rollback copies of changed program files and can recover an interrupted update.
+**Standalone installation:** download [Update-AMPEDUP-0.9.5.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.9.5/Update-AMPEDUP-0.9.5.exe), close the game, and select your existing folder containing `AMPEDUP!.exe`. Healthy supported installations do not need the ISO again. The updater verifies the retained disc files, compiles the new release and preserves saves, settings, custom music and unknown user files. It keeps rollback copies of changed program files and can recover an interrupted update.
 
 The first update may download build tools; matching tool archives are cached for later updates. Updating still takes several minutes for local compilation. The standalone launcher's **Updates** button opens the latest release page; it does not install updates in the background. [Updater and recovery details](docs/STANDALONE-UPDATER.md).
 
-**RecompLauncher installation:** use RecompLauncher's Update action instead. Version 0.9 has a new preparation revision, so run Easy Setup with your supported ISO or extracted folder when requested. Your `profile/` remains outside the rebuilt runtime. Discover can take time to show a new GitHub release. The standalone updater deliberately refuses managed installations.
+**RecompLauncher installation:** use RecompLauncher's Update action instead. Version 0.9.5 has a new preparation revision, so run Easy Setup with your supported ISO or extracted folder when requested. Your `profile/` remains outside the rebuilt runtime. Discover can take time to show a new GitHub release. The standalone updater deliberately refuses managed installations.
 
 ## Start directly from a desktop shortcut
 
@@ -89,7 +89,7 @@ The percentages use the 16.67 ms frame budget for 60 FPS. CPU draw measures rend
 
 ## Game features
 
-- Vulkan rendering, 4:3 and native 16:9, and internal resolution from original through 4×.
+- Vulkan rendering, 4:3 and native 16:9, and internal resolution from original through 6×.
 - **21:9 ultrawide** widens the course camera, anchors the score HUD near the corners, and keeps menus centered. Turn on **Options → Graphics → Ultrawide (21:9)** and confirm the restart. In RecompLauncher, choose **21:9** under **Aspect ratio** before launching.
 - FXAA, SMAA, anisotropic filtering, and optional CRT scanlines.
 - Xbox controller and keyboard support with tested Quick Start, Career saving and replay playback.

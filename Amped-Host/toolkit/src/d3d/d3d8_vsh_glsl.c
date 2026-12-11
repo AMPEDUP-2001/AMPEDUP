@@ -17,6 +17,7 @@ typedef struct {
     int   pos;
     int   size;
     int   overflow;
+    int   temporal;
 } StrBuf;
 
 static void sb_init(StrBuf *sb, char *buf, int size)
@@ -25,6 +26,7 @@ static void sb_init(StrBuf *sb, char *buf, int size)
     sb->pos = 0;
     sb->size = size;
     sb->overflow = 0;
+    sb->temporal = 0;
     if (size > 0)
         buf[0] = '\0';
 }
@@ -72,7 +74,12 @@ static void emit_source(StrBuf *sb, const NV2AVshSrcOperand *src, int scalar)
         sb_append(sb, "v%d", src->reg_index);
         break;
     case NV2A_VSH_REG_CONST:
-        if (src->rel_addr)
+        if (sb->temporal && src->rel_addr)
+            sb_append(sb, "temporalC(clamp(a0 + %d, 0, %d))", src->reg_index,
+                      NV2A_VS_MAX_CONSTANTS - 1);
+        else if (sb->temporal)
+            sb_append(sb, "temporalC(%d)", src->reg_index);
+        else if (src->rel_addr)
             sb_append(sb, "c[clamp(a0 + %d, 0, %d)]", src->reg_index,
                       NV2A_VS_MAX_CONSTANTS - 1);
         else
@@ -273,6 +280,22 @@ static int emit_ilu_op(StrBuf *sb, const NV2AVshInstruction *inst)
     return 1;
 }
 
+static void emit_program_body(StrBuf *sb, const NV2AVshProgram *program)
+{
+    sb_append(sb, "    /* --- Program body (%d instructions) --- */\n", program->length);
+    for (int i = 0; i < program->length; ++i) {
+        const NV2AVshInstruction *inst = &program->insns[i];
+        int m, u;
+        sb_append(sb, "    { /* Instruction %d */\n", i);
+        m = emit_mac_op(sb, inst);
+        u = emit_ilu_op(sb, inst);
+        if (m) emit_dest_assign(sb, &inst->mac_dst, "mac");
+        if (u) emit_dest_assign(sb, &inst->ilu_dst, "ilu");
+        if (inst->mac_op == NV2A_VSH_MAC_ARL) sb_append(sb, "        a0 = a0n;\n");
+        sb_append(sb, "    }\n");
+    }
+}
+
 int d3d8_vsh_generate_glsl(const NV2AVshProgram *program, unsigned flags,
                            char *buf, int bufsize)
 {
@@ -321,21 +344,7 @@ int d3d8_vsh_generate_glsl(const NV2AVshProgram *program, unsigned flags,
         "    vec4 oT2  = vec4(0,0,0,1);\n"
         "    vec4 oT3  = vec4(0,0,0,1);\n"
         "#define R12 oPos\n");
-    sb_append(&sb, "    /* --- Program body (%d instructions) --- */\n", program->length);
-    for (i = 0; i < program->length; i++) {
-        const NV2AVshInstruction *inst = &program->insns[i];
-        int m, u;
-        sb_append(&sb, "    { /* Instruction %d */\n", i);
-        m = emit_mac_op(&sb, inst);
-        u = emit_ilu_op(&sb, inst);
-        if (m)
-            emit_dest_assign(&sb, &inst->mac_dst, "mac");
-        if (u)
-            emit_dest_assign(&sb, &inst->ilu_dst, "ilu");
-        if (inst->mac_op == NV2A_VSH_MAC_ARL)
-            sb_append(&sb, "        a0 = a0n;\n");
-        sb_append(&sb, "    }\n");
-    }
+    emit_program_body(&sb, program);
     sb_append(&sb, "#undef R12\n");
     if (flags & D3D8_GLSL_SCREEN_SPACE) {
         /* As the MSL: pixels -> NDC, z -> [0,1], times w again so the
@@ -391,5 +400,53 @@ int d3d8_vsh_generate_glsl(const NV2AVshProgram *program, unsigned flags,
     else
         sb_append(&sb, "    gl_PointSize = max(oPts.x, 1.0);\n");
     sb_append(&sb, "}\n");
+    return sb.overflow ? -1 : sb.pos;
+}
+
+int d3d8_vsh_generate_motion_glsl(const NV2AVshProgram *program, char *buf, int bufsize)
+{
+    StrBuf sb;
+    if (!program || !buf || bufsize <= 0) return -1;
+    sb_init(&sb, buf, bufsize);
+    sb.temporal = 1;
+    sb_append(&sb,
+        "#version 450\n"
+        "layout(local_size_x=32) in;\n"
+        "layout(set=0,binding=0,std140) uniform VsC {vec4 c[192];};\n"
+        D3D8_GLSL_VPCONSTS
+        "layout(set=0,binding=2,std140) uniform OldVsC {vec4 old_c[192];};\n"
+        "layout(set=0,binding=3,std430) readonly buffer CurrentVertices {vec4 currentVertices[];};\n"
+        "layout(set=0,binding=4,std430) readonly buffer PreviousVertices {vec4 previousVertices[];};\n"
+        "struct Result {vec4 currentRaw;vec4 previousRaw;vec4 currentClip;vec4 previousClip;};\n"
+        "layout(set=0,binding=5,std430) writeonly buffer Results {Result results[];};\n"
+        "layout(push_constant) uniform Params {uint count;} pc;\n"
+        "bool temporalPrevious=false;\n"
+        "vec4 temporalC(int n){return temporalPrevious?old_c[n]:c[n];}\n"
+        D3D8_GLSL_SATURATE
+        "vec4 runProgram(uint vertex,bool previous){\n"
+        " temporalPrevious=previous;\n");
+    for (int i = 0; i < NV2A_VS_MAX_INPUTS; ++i)
+        if (program->inputs_read & (1u << i))
+            sb_append(&sb, " vec4 v%d=previous?previousVertices[vertex*16+%d]:currentVertices[vertex*16+%d];\n", i, i, i);
+    for (int i = 0; i <= 11; ++i) sb_append(&sb, " vec4 R%d=vec4(0);\n", i);
+    sb_append(&sb,
+        " int a0=0;\n"
+        " vec4 oPos=vec4(0,0,0,1),oD0=vec4(0,0,0,1),oD1=vec4(0,0,0,1);\n"
+        " vec4 oFog=vec4(0,0,0,1),oPts=vec4(0,0,0,1),oB0=vec4(0,0,0,1),oB1=vec4(0,0,0,1);\n"
+        " vec4 oT0=vec4(0,0,0,1),oT1=vec4(0,0,0,1),oT2=vec4(0,0,0,1),oT3=vec4(0,0,0,1);\n"
+        "#define R12 oPos\n");
+    emit_program_body(&sb, program);
+    sb_append(&sb,
+        "#undef R12\n"
+        " return oPos;\n}\n"
+        "vec4 clipPosition(vec4 raw){\n"
+        " float w=raw.w==0.0?1.0:raw.w;\n"
+        " float z=(raw.z*vp.vp_scale.z+vp.vp_scale.w)*w;\n"
+        " if(z>w&&z<=w*1.000001)z=w;\n"
+        " return vec4((raw.xy*vp.vp_scale.xy+vp.vp_off.xy)*w,z,w);\n}\n"
+        "void main(){uint v=gl_GlobalInvocationID.x;if(v>=pc.count)return;\n"
+        " vec4 now=runProgram(v,false),old=runProgram(v,true);\n"
+        " results[v].currentRaw=now;results[v].previousRaw=old;\n"
+        " results[v].currentClip=clipPosition(now);results[v].previousClip=clipPosition(old);}\n");
     return sb.overflow ? -1 : sb.pos;
 }

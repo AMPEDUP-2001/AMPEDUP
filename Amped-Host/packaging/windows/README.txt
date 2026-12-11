@@ -1,4 +1,8 @@
-AMPEDUP! 0.9 - WINDOWS
+AMPEDUP! 0.9.5 - WINDOWS
+
+Options > Graphics includes up to 6x resolution, NVIDIA DLAA, DLSS Performance,
+FSR Performance, motion blur and rider-focused depth of field. Native rendering
+is the default, with the two effects off. DLSS and DLAA need a supported RTX GPU.
 
 Requirements: 64-bit Windows 10/11, a Vulkan-capable GPU and current driver,
 about 6 GB of free space for installation and compilation, and your matching

@@ -8,6 +8,9 @@
 
 #include "recomp_cfg.h"
 #include "recomp_save_dir.h"
+#if defined(AMPED_WORLD_FX)
+#include "recomp_exe_dir.h"
+#endif
 #include "input_backend.h"
 #include "input_map.h"
 #include "pad_glyphs.h"
@@ -100,6 +103,9 @@ static const char *const k_language[] = { "english", "japanese", "german", "fren
 #define SETTING_STEP(k, t, f, e, mn, mx, b, st) \
     { .key = (k), .type = (t), .flags = (f), .env = (e), \
       .min = (mn), .max = (mx), .builtin = (b), .step = (st) }
+static const char *const k_world_quality[] = {"off", "low", "medium", "high", NULL};
+static const char *const k_temporal_rendering[] = {"off", "dlaa", "dlss", "fsr", NULL};
+
 static xs_setting s_set[XS_COUNT] = {
     [XS_DISPLAY_FULLSCREEN] = SETTING("display.fullscreen", XS_BOOL, 0, RENV_PRESENT_FULLSCREEN, NULL, NULL, 0, 0, 0),
     [XS_DISPLAY_ASPECT]     = SETTING("display.aspect", XS_CHOICE, XS_RESTART, RENV_DISPLAY_WIDESCREEN, k_aspects, k_aspect_env, 0, 0, 0),
@@ -232,6 +238,9 @@ static xs_setting s_set[XS_COUNT] = {
     [XS_AMPED_HD_TEXTURES] = SETTING("graphics.amped_hd_textures", XS_BOOL, XS_RESTART | XS_VIRTUAL, RENV_COUNT, NULL, NULL, 0, 1, 0),
     [XS_AMPED_POTATO_MODE] = SETTING("graphics.amped_potato_mode", XS_BOOL, XS_RESTART | XS_VIRTUAL, RENV_COUNT, NULL, NULL, 0, 1, 0),
     [XS_AMPED_MATCH_REFRESH] = SETTING("display.amped_match_refresh", XS_BOOL, XS_VIRTUAL, RENV_COUNT, NULL, NULL, 0, 1, 0),
+    [XS_AMPED_WORLD_MOTION_BLUR] = SETTING("graphics.world_motion_blur", XS_CHOICE, XS_VIRTUAL, RENV_COUNT, k_world_quality, NULL, 0, 0, 0),
+    [XS_AMPED_WORLD_DOF] = SETTING("graphics.depth_of_field", XS_INT, XS_VIRTUAL, RENV_COUNT, NULL, NULL, 0, 100, 0),
+    [XS_AMPED_TEMPORAL_RENDERING] = SETTING("graphics.temporal_rendering", XS_CHOICE, XS_VIRTUAL | XS_RESTART, RENV_COUNT, k_temporal_rendering, NULL, 0, 0, 0),
     [XS_AMPED_VSYNC] = SETTING("display.vsync", XS_BOOL, XS_RESTART, RENV_PRESENT_VSYNC, NULL, NULL, 0, 1, 1),
     [XS_GAME_LANGUAGE]      = SETTING("game.language", XS_CHOICE, XS_RESTART, RENV_GAME_LANGUAGE, k_language, NULL, 0, 0, 0),
 #if defined(__ANDROID__)
@@ -561,6 +570,12 @@ static void apply(xs_id id)
     case XS_GRAPHICS_TEXUP_PRELOAD:
         nv2a_texup_set_preload(v != 0.0);
         break;
+    case XS_AMPED_WORLD_MOTION_BLUR:
+        nv2a_host_set_world_motion_blur((int)v);
+        break;
+    case XS_AMPED_WORLD_DOF:
+        nv2a_host_set_world_dof((int)v);
+        break;
     case XS_GRAPHICS_AA:
         nv2a_host_set_post_aa((int)v);
         break;
@@ -745,6 +760,8 @@ static void configure_potato_mode(void)
 {
     static const struct { xs_id id; double value; } preset[] = {
         { XS_GRAPHICS_RENDER_SCALE, 1 }, { XS_GRAPHICS_AA, 0 },
+        { XS_AMPED_WORLD_MOTION_BLUR, 0 }, { XS_AMPED_WORLD_DOF, 0 },
+        { XS_AMPED_TEMPORAL_RENDERING, 0 },
         { XS_GRAPHICS_ANISO, 0 }, { XS_AMPED_HD_TEXTURES, 0 },
         { XS_AMPED_CRT, 0 }, { XS_AMPED_FPS_CAP, 1 } /* 30 FPS */
     };
@@ -901,32 +918,49 @@ static void load_file(void)
         xr_log_set_diag(recomp_cfg_bool(c, s_set[XS_ADVANCED_DIAG_LOG].key, 0));
     for (i = 0; i < XS_COUNT; i++) {
         xs_setting *s = &s_set[i];
-        recomp_cfg_type t = recomp_cfg_type_of(c, s->key);
+        const char *key = s->key;
+        recomp_cfg_type t = recomp_cfg_type_of(c, key);
+        /* Early private FX profiles used the toolkit's numeric motion_blur
+         * key for a quality string. Read those strings as world FX only;
+         * retain the old numeric setting and write distinct keys thereafter. */
+        if (i == XS_GRAPHICS_MOTION_BLUR && t == RCFG_STRING)
+            continue;
+        if (i == XS_AMPED_WORLD_MOTION_BLUR && t == RCFG_NONE
+            && recomp_cfg_type_of(c, "graphics.motion_blur") == RCFG_STRING) {
+            key = "graphics.motion_blur";
+            t = RCFG_STRING;
+        }
         const char *want = NULL;
         double v = 0;
         if (t == RCFG_NONE)
             continue;
         switch (s->type) {
         case XS_BOOL:
-            if (t == RCFG_BOOL) v = recomp_cfg_bool(c, s->key, 0); else want = "true or false";
+            if (t == RCFG_BOOL) v = recomp_cfg_bool(c, key, 0); else want = "true or false";
             break;
         case XS_INT:
-            if (t == RCFG_INT) v = (double)recomp_cfg_int(c, s->key, 0); else want = "an integer";
+            if (t == RCFG_INT) v = (double)recomp_cfg_int(c, key, 0);
+            else if (i == XS_AMPED_WORLD_DOF && t == RCFG_STRING) {
+                /* Preserve the previous preset radii: 6 / 12 / 20 pixels. */
+                static const int strength[] = {0, 30, 60, 100};
+                int ch = recomp_cfg_choice(c, key, k_world_quality, -1);
+                if (ch >= 0) v = strength[ch]; else want = "an integer from 0 to 100 or a legacy quality name";
+            } else want = "an integer";
             break;
         case XS_FLOAT:
-            if (t == RCFG_FLOAT || t == RCFG_INT) v = recomp_cfg_float(c, s->key, 0);
-            else if (t == RCFG_BOOL && (s->flags & XS_FROM_BOOL)) v = recomp_cfg_bool(c, s->key, 0);
+            if (t == RCFG_FLOAT || t == RCFG_INT) v = recomp_cfg_float(c, key, 0);
+            else if (t == RCFG_BOOL && (s->flags & XS_FROM_BOOL)) v = recomp_cfg_bool(c, key, 0);
             else want = "a number";
             break;
         default: {
-            int ch = t == RCFG_STRING ? recomp_cfg_choice(c, s->key, s->choices, -1) : -1;
+            int ch = t == RCFG_STRING ? recomp_cfg_choice(c, key, s->choices, -1) : -1;
             if (ch >= 0) v = ch; else want = "one of its choices";
             break;
         }
         }
         if (want) {
             fprintf(stderr, LOGP "%s:%d: %s should be %s; ignored\n", s_path,
-                    recomp_cfg_line(c, s->key), s->key, want);
+                    recomp_cfg_line(c, key), key, want);
             continue;
         }
         s->value = s->filev = clampd(s, v);
@@ -1006,6 +1040,31 @@ void xbox_SettingsInit(const char *title)
     }
     load_file();
     configure_potato_mode();
+#if defined(AMPED_WORLD_FX)
+    /* A player selection uses the same resident GPU path as the validated
+     * probes, without arming a file capture or imposing a sample limit. */
+    const int temporal = (int)s_set[XS_AMPED_TEMPORAL_RENDERING].value;
+    if (temporal && !getenv("AMPED_TEST_UPSCALER")) {
+        const char *dir = recomp_exe_dir();
+        const char *cache = recomp_save_dir(title);
+        sx_setenv_keep("AMPED_TEMPORAL_PLAY", "1");
+        sx_setenv_keep("AMPED_TEST_UPSCALER", temporal == 3 ? "fsr" : "dlss");
+        if (temporal == 3) {
+            sx_setenv_keep("AMPED_TEST_FSR_OPEN_DIRECTORY", dir);
+        } else {
+            sx_setenv_keep("AMPED_TEST_DLSS_NGX_DIRECTORY", dir);
+            sx_setenv_keep("AMPED_TEST_DLSS_DIRECTORY", dir);
+            if (cache && *cache) sx_setenv_keep("AMPED_TEST_NGX_DATA_DIRECTORY", cache);
+            sx_setenv_keep("AMPED_TEST_NGX_CLEAR_BARRIERS", "1");
+            sx_setenv_keep("AMPED_TEST_DLSS_RENDER_PRESET", "K");
+        }
+        sx_setenv_keep(temporal == 1 ? "AMPED_TEST_TEMPORAL_NATIVE_AA" : "AMPED_TEST_TEMPORAL_HALF_INPUT", "1");
+        sx_setenv_keep("AMPED_TEST_TEMPORAL_NATIVE_INPUT", "1");
+        sx_setenv_keep("AMPED_TEST_TEMPORAL_FAST", "1");
+        sx_setenv_keep("AMPED_TEST_TEMPORAL_LIGHT_HOOKS", "1");
+        sx_setenv_keep("AMPED_TEST_MOTION_CAPTURE", "1");
+    }
+#endif
 
     /* The file's values into the environment, under what the user set and
      * over what the host defaults (which come after and do not replace). */
@@ -1090,6 +1149,8 @@ void xbox_SettingsFinish(void)
 #if defined(AMPED_UNIFIED_EXPERIMENT)
     nv2a_host_set_amped_crt(s_set[XS_AMPED_CRT].value != 0.0);
 #endif
+    nv2a_host_set_world_motion_blur((int)s_set[XS_AMPED_WORLD_MOTION_BLUR].value);
+    nv2a_host_set_world_dof((int)s_set[XS_AMPED_WORLD_DOF].value);
     /* What nothing else reads at start. */
     apply_audio();
 #if defined(AMPED_SETTINGS_EXPERIMENT)

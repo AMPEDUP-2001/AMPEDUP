@@ -95,6 +95,12 @@ extern "C" {
 int d3d8_vsh_generate_glsl(const NV2AVshProgram *program, unsigned flags,
                            char *buf, int bufsize);
 
+/* Experimental compute evaluation of current/previous vertex poses. Inputs
+ * are 16 float4 attributes per vertex, with separate current/previous 192-float4
+ * constant files. Outputs retain raw NV2A position and shader clip position.
+ * No frame matching, raster velocity image or SDK integration is implied. */
+int d3d8_vsh_generate_motion_glsl(const NV2AVshProgram *program, char *buf, int bufsize);
+
 /**
  * The fragment shader: the combiners as d3d8_combiners_generate_msl
  * evaluates them, then the alpha test. Stage k samples

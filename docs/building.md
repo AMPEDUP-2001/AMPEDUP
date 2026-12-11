@@ -47,9 +47,18 @@ From a clean, committed checkout, run the package builder with the dependency
 directory above.
 
 ```powershell
-./Amped-Host/packaging/windows/build-package.ps1 -PackageName AMPEDUP-Online -DependencyRoot C:/AmpedDeps -Online
-./Amped-Host/packaging/windows/build-package.ps1 -PackageName AMPEDUP-Offline -DependencyRoot C:/AmpedDeps -ToolArchives C:/AmpedToolArchives
+$release = @{
+    DependencyRoot = 'C:/AmpedDeps'
+    GraphicsRuntime = 'C:/AmpedGraphics/runtime'
+    GraphicsSdkRoot = 'C:/AmpedGraphics/sdk'
+    VCRedist = 'C:/AmpedGraphics/Microsoft.VC143.CRT'
+    ReleaseVersion = '0.9.5.0'
+}
+./Amped-Host/packaging/windows/build-package.ps1 -PackageName AMPEDUP-Online @release -Online
+./Amped-Host/packaging/windows/build-package.ps1 -PackageName AMPEDUP-Offline @release -ToolArchives C:/AmpedToolArchives
 ```
+
+Set the paths above to your local dependencies. `GraphicsRuntime` holds the verified FSR and NGX adapters and DLSS runtime. `GraphicsSdkRoot` holds the NVIDIA and AMD SDK directories named in [the graphics staging script](../Amped-Host/packaging/windows/stage-graphics.ps1). `VCRedist` points to the Visual Studio x64 CRT redistributable directory. Players receive the runtime files through setup.
 
 The download URLs and SHA-256 hashes are listed in
 [`build-tool-archives.json`](../Amped-Host/packaging/windows/build-tool-archives.json).
@@ -66,7 +75,7 @@ Local `-PreviewSource` packages are for QA only and must not be published.
 ## Package for RecompLauncher
 
 ```powershell
-./Amped-Host/packaging/windows/build-package.ps1 -PackageName AMPEDUP-0.9-RecompLauncher -DependencyRoot C:/AmpedDeps -RecompLauncher
+./Amped-Host/packaging/windows/build-package.ps1 -PackageName AMPEDUP-0.9.5-RecompLauncher @release -RecompLauncher
 ```
 
 This produces a Windows x64 ZIP with `recomplauncher.json` beside

@@ -72,6 +72,9 @@
 #include "settings_sampler_probe.h"
 #endif
 #include "nv2a_vk_core.h"
+#ifdef AMPED_TEMPORAL_SDK
+#include "nv2a_temporal_sdk.h"
+#endif
 #include "nv2a_vk_depth_snapshot.h"
 #include "nv2a_vk_draw_probe.h"
 #include "nv2a_vk_capture_signature.h"
@@ -997,9 +1000,36 @@ static uint64_t      s_grows, s_partial_clears;
 /* Called only by explicit core shutdown, after the executor is parked and
  * vkDeviceWaitIdle has returned. The normal Windows process-exit path, like
  * the rest of the backend, leaves device objects to process termination. */
+static int world_fx_on(void)
+{
+#ifdef AMPED_TEMPORAL_SDK
+    return nv2a_host_world_fx() != 0;
+#else
+    return 0;
+#endif
+}
 static void rail_mesh_cleanup(int idle);
+static void scene_stream_cleanup(int idle);
+static void temporal_skin_cleanup(void);
+static void temporal_motion_gpu_cleanup(int idle);
+static void temporal_skin_gpu_cleanup(int idle);
+#ifdef AMPED_TEMPORAL_SDK
+static void temporal_fast_gpu_cleanup(int idle);
+#endif
+static void temporal_private_gpu_cleanup(int idle)
+{
+    if (idle) temporal_skin_cleanup();
+    temporal_skin_gpu_cleanup(idle);
+    temporal_motion_gpu_cleanup(idle);
+#ifdef AMPED_TEMPORAL_SDK
+    temporal_fast_gpu_cleanup(idle);
+#endif
+}
+
 static void amped_diagnostic_idle_cleanup(int idle)
 {
+    scene_stream_cleanup(idle);
+    temporal_private_gpu_cleanup(idle);
     rail_mesh_cleanup(idle);
     int i;
     nvk_texture_hash_memo_clear(&s_tex_hash_memo);
@@ -1089,7 +1119,8 @@ static int amped_depth_probe_match(uint32_t zeta)
     return enabled && target == zeta;
 }
 
-static void amped_depth_probe(DepthTarget *dt, int after_clear, float clear_value);
+#include "nv2a_temporal_scene.inc"
+#include "nv2a_temporal_motion_probe.inc"
 
 static int wb_always(void)
 {
@@ -1191,7 +1222,11 @@ static DepthTarget *depth_target(uint32_t w, uint32_t h)
     nv2a_host_size_x2(w, h, nv2a_host_render_scale_x2(), s_max_dim, &e->hw, &e->hh);
     VkImageUsageFlags depth_usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     int probe_transfer = 0;
-    if ((amped_depth_probe_match(zeta) || amped_shadow_enabled()) &&
+    if ((amped_depth_probe_match(zeta) || amped_shadow_enabled()
+#ifdef AMPED_TEMPORAL_SDK
+        || zeta == 0x0061C000u /* live FX may be enabled after allocation */
+#endif
+        ) &&
         C->depth_format == VK_FORMAT_D32_SFLOAT_S8_UINT) {
         VkImageFormatProperties props;
         VkImageUsageFlags wanted = depth_usage | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
@@ -1277,7 +1312,7 @@ static void begin_pass(RenderTarget *rt, int clear, const float c[4],
         da.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         sa = da;
         da.loadOp = zc ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
-        if (zc && amped_shadow_enabled()) {
+        if (zc && (amped_shadow_enabled() || world_fx_on())) {
             dt->amped_write_flip = s_presents + 1;
             ++dt->amped_write_gen;
             amped_pair_write("clear_pass", dt);
@@ -1976,6 +2011,8 @@ static void vk_on_zclear(uint32_t param)
     if (param & 1u)
         s_zclears++;
     zpend_flush();
+    if (param & 1u)
+        scene_depth_before_clear(rt, dt);
     if (param & 0xF0) {
         /* on_clear follows for the same CLEAR_SURFACE and opens the pass. */
         rt->dt = dt;
@@ -2007,20 +2044,20 @@ static void vk_on_zclear(uint32_t param)
         if (counting)
             occ_query_begin();
         rt->gen = ++s_rt_seq;
-        if ((param & 1u) && amped_shadow_enabled()) {
+        if ((param & 1u) && (amped_shadow_enabled() || world_fx_on())) {
             dt->amped_write_flip = s_presents + 1;
             ++dt->amped_write_gen;
             amped_pair_write("clear_open", dt);
         }
         if (param & 1u)
-            amped_depth_probe(dt, 1, nv2a_zclear_depth(g->format, v->zclear));
+            amped_depth_probe(dt, 1, nv2a_zclear_depth(g->format, v->zclear), 0);
         return;
     }
     rt->dt = dt;
     begin_pass(rt, 0, NULL, param & 3u, nv2a_zclear_depth(g->format, v->zclear),
                v->zclear & 0xFFu);
     if (param & 1u)
-        amped_depth_probe(dt, 1, nv2a_zclear_depth(g->format, v->zclear));
+        amped_depth_probe(dt, 1, nv2a_zclear_depth(g->format, v->zclear), 0);
 }
 
 /* ---- shaders -------------------------------------------------------------------- */
@@ -7481,9 +7518,7 @@ static void vk_on_draw(const struct nv2a_pb_draw *d)
     int solo = 0;                     /* BO-203: stage 0 is a stage0_only HDR picture */
     int draw_capture = 0;
     int occ_ff = 0;
-#if defined(AMPED_ULTRAWIDE_TRIAL_V23)
     uint32_t trial_shader = 0;
-#endif
     int use_s = v->stencil_enable && ((g->format >> 4) & 0xF) == 2;
     int use_z = v->depth_enable || use_s;
     VkImageView sview[4];
@@ -7550,9 +7585,7 @@ static void vk_on_draw(const struct nv2a_pb_draw *d)
             return;
         }
         vmod = e->mod;
-#if defined(AMPED_ULTRAWIDE_TRIAL_V23)
         trial_shader = e->hash;
-#endif
         for (i = 0; i < NV2A_VS_MAX_INPUTS; i++)
             if (e->inputs & (1u << i))
                 slot[nf4++] = (int)i;
@@ -7631,7 +7664,7 @@ static void vk_on_draw(const struct nv2a_pb_draw *d)
                 v->zeta_offset != z->zeta &&
                 nv2a_pb_dma_resolve(z->zeta) == s_stage[1].offset &&
                 z->w == s_stage[1].width && z->h == s_stage[1].height) {
-                amped_depth_probe(z, 0, 0.0f);
+                amped_depth_probe(z, 0, 0.0f, 0);
                 break;
             }
         }
@@ -7734,6 +7767,7 @@ static void vk_on_draw(const struct nv2a_pb_draw *d)
         return;
     }
     nv2a_vp_consts_fill(v, g->format, rt->w, rt->h, &vc);
+    temporal_world_jitter(&vc, rt, rt->dt);
 #if defined(AMPED_ULTRAWIDE_TRIAL_V23)
     if (rt->w == 640 && rt->h == 480 && !s_occ_q) {
         const int hud_program = trial_shader == 0x4673ef5fu;
@@ -7822,7 +7856,7 @@ static void vk_on_draw(const struct nv2a_pb_draw *d)
         vc.c[6] = C->props.limits.pointSizeRange[1];
         vc.c[7] = amped_hd_pack_loaded() ? 1.0f : 0.0f; /* vp_off.w is otherwise zero. */
         static uint64_t last = UINT64_MAX;
-        if (last == UINT64_MAX || s_presents - last >= 300) {
+        if (last == UINT64_MAX || (s_presents - last >= 300 && XR_DIAG_ON())) {
             last = s_presents;
             (fprintf)(stderr, "[BOARD_POWDER] particle2 key=0f431568487ba487 indices=%u host=%ux%u flip=%llu\n",
                       nidx, rt->hw, rt->hh, (unsigned long long)s_presents);
@@ -7985,7 +8019,8 @@ static void vk_on_draw(const struct nv2a_pb_draw *d)
             && rt->h == 480 && g->color_keep == 0 && !use_s && !s_occ_q
             && s_occ_slot < 0 && !zb_split && !g->blend_enable
             ? rail_mesh_candidates(trial_shader, slot, nf4, count, nidx, idx) : 0;
-    float *gathered = rail_candidate ? rail_mesh_scratch : vf;
+    float *temporal_gather = d->program ? temporal_gather_target(rt,rt->dt,v,(size_t)vbytes,trial_shader) : NULL;
+    float *gathered = rail_candidate ? rail_mesh_scratch : temporal_gather ? temporal_gather : vf;
     {
         uint64_t gt0 = amped_gather_trace_begin(), gt1;
         int fast_match = amped_gather_fast_on() &&
@@ -8038,7 +8073,7 @@ static void vk_on_draw(const struct nv2a_pb_draw *d)
             rail = rail_mesh_for_vertices(rail_candidate, gathered);
             if (!rail)
                 memcpy(vf, gathered, (size_t)vbytes);
-        }
+        } else if (temporal_gather) memcpy(vf,gathered,(size_t)vbytes);
         memcpy(ip, idx, (size_t)nidx * 4u);
         amped_gather_trace_end(gt0, gt1, d, slot, nf4, count, nidx);
     }
@@ -8076,6 +8111,15 @@ static void vk_on_draw(const struct nv2a_pb_draw *d)
             s_draws_skipped++;
             return;
         }
+        unsigned temporal_divisor = temporal_world_divisor(rt, s_enc_dt);
+        if (temporal_divisor > 1) {
+            int32_t x1 = sr.offset.x + (int32_t)sr.extent.width;
+            int32_t y1 = sr.offset.y + (int32_t)sr.extent.height;
+            sr.offset.x /= (int32_t)temporal_divisor;
+            sr.offset.y /= (int32_t)temporal_divisor;
+            sr.extent.width = (uint32_t)((x1 + temporal_divisor - 1) / temporal_divisor - sr.offset.x);
+            sr.extent.height = (uint32_t)((y1 + temporal_divisor - 1) / temporal_divisor - sr.offset.y);
+        }
         memset(&n, 0, sizeof n);
         n.pso = pso;
         /* Depth and stencil only with an attachment and when enabled; the
@@ -8098,8 +8142,9 @@ static void vk_on_draw(const struct nv2a_pb_draw *d)
                 ? v->poly_factor * (float)nv2a_host_render_scale_x2() * 0.5f : 0.0f;
         /* A negative height: D3D's y-up clip space onto rows from the top,
          * as Metal's viewport. */
-        n.vw = rt->hw;
-        n.vh = rt->hh;
+        n.vw = rt->hw / temporal_divisor;
+        n.vh = rt->hh / temporal_divisor;
+        n.slope /= temporal_divisor;
         n.sr = sr;
         n.front = v->front_face != 0x900 ? VK_FRONT_FACE_COUNTER_CLOCKWISE
                                          : VK_FRONT_FACE_CLOCKWISE;
@@ -8137,9 +8182,9 @@ static void vk_on_draw(const struct nv2a_pb_draw *d)
         if (DYN(n.vw != s_dyn.vw || n.vh != s_dyn.vh)) {
             VkViewport vp;
             vp.x = 0.0f;
-            vp.y = (float)rt->hh;
-            vp.width = (float)rt->hw;
-            vp.height = -(float)rt->hh;
+            vp.y = (float)n.vh;
+            vp.width = (float)n.vw;
+            vp.height = -(float)n.vh;
             vp.minDepth = 0.0f;
             vp.maxDepth = 1.0f;
             vkCmdSetViewport(s_cmd, 0, 1, &vp);
@@ -8194,10 +8239,13 @@ static void vk_on_draw(const struct nv2a_pb_draw *d)
     }
 #endif
     vkCmdDrawIndexed(s_cmd, rail ? rail->index_count : nidx, 1, 0, 0, 0);
-    if (s_enc_dt && s_dyn.zwrite && amped_shadow_enabled()) {
+    if (s_enc_dt && s_dyn.zwrite && (amped_shadow_enabled() || world_fx_on())) {
         s_enc_dt->amped_write_flip = s_presents + 1;
         ++s_enc_dt->amped_write_gen;
         amped_pair_write("draw", s_enc_dt);
+        scene_depth_record(rt, s_enc_dt, nidx);
+        temporal_motion_record(d, rt, s_enc_dt, &vc, gathered, nf4, slot, lo, count,
+                               idx, nidx, topo, s_dyn.cull, s_dyn.front, trial_shader);
     }
     if (zb_split) {
         dyn_off[1] = (uint32_t)uo_plain;
@@ -8352,7 +8400,14 @@ static struct amped_depth_stats amped_depth_summarize(const float *data, uint32_
 
 /* One clear and one later consumer sample for a selected zeta. This is a
  * synchronous diagnostic, never the game's texture sampling path. */
-static void amped_depth_probe(DepthTarget *dt, int after_clear, float clear_value)
+#include "nv2a_temporal_depth_sample.inc"
+#include "nv2a_temporal_velocity_raster.inc"
+#include "nv2a_temporal_skin_sample.inc"
+#ifdef AMPED_TEMPORAL_SDK
+#include "nv2a_temporal_sdk_scene.inc"
+#include "nv2a_temporal_runtime.inc"
+#endif
+static void amped_depth_probe(DepthTarget *dt, int after_clear, float clear_value, int scene)
 {
     struct nvk_buffer *rb = &s_amped_depth_rb;
     static unsigned seen;
@@ -8367,9 +8422,9 @@ static void amped_depth_probe(DepthTarget *dt, int after_clear, float clear_valu
     struct amped_depth_stats stats;
     int k;
 
-    if (!dt || !amped_depth_probe_match(dt->zeta) || (seen & bit))
+    if (!dt || (!scene && (!amped_depth_probe_match(dt->zeta) || (seen & bit))))
         return;
-    seen |= bit;  /* a failed probe must not force a GPU wait on every draw */
+    if (!scene) seen |= bit;  /* Scene captures have their own bounded latch. */
     if (!dt->amped_readback || dt->im.format != VK_FORMAT_D32_SFLOAT_S8_UINT || dt->fresh) {
         (fprintf)(stderr, "[AMPED_DEPTH_PROBE] phase=%s zeta=%08X unavailable (readable=%d format=%d fresh=%d)\n",
                   after_clear ? "clear" : "sample", dt->zeta, dt->amped_readback,
@@ -8377,7 +8432,7 @@ static void amped_depth_probe(DepthTarget *dt, int after_clear, float clear_valu
         return;
     }
     n = (uint64_t)dt->hw * dt->hh;
-    if (!n || n > 4194304u) {
+    if (!n || n > (scene ? 2560u * 1920u : 4194304u)) {
         (fprintf)(stderr, "[AMPED_DEPTH_PROBE] phase=%s zeta=%08X skipped: extent %ux%u exceeds diagnostic bound\n",
                   after_clear ? "clear" : "sample", dt->zeta, dt->hw, dt->hh);
         return;
@@ -8400,6 +8455,8 @@ static void amped_depth_probe(DepthTarget *dt, int after_clear, float clear_valu
     }
     end_encoder();
     ensure_cmd();
+    if (!s_cmd)
+        return;
     nvk_image_to(s_cmd, &dt->im, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     memset(&bc, 0, sizeof bc);
     bc.imageSubresource.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
@@ -8421,7 +8478,8 @@ static void amped_depth_probe(DepthTarget *dt, int after_clear, float clear_valu
     di.pMemoryBarriers = &mb;
     vkCmdPipelineBarrier2(s_cmd, &di);
     for (k = 0; k < RING_N; ++k) pos[k] = s_ring_pos[k];
-    if (!flush(1, FL_READBACK)) {
+    uint64_t submit_errors = s_submit_errors;
+    if (!flush(1, FL_READBACK) || (scene && (s_failed || s_submit_errors != submit_errors))) {
         (fprintf)(stderr, "[AMPED_DEPTH_PROBE] phase=%s copy/wait failed\n", after_clear ? "clear" : "sample");
         return;
     }
@@ -8430,6 +8488,8 @@ static void amped_depth_probe(DepthTarget *dt, int after_clear, float clear_valu
         baseline = clear_value;
         have_baseline = 1;
     }
+    if (scene && !scene_depth_file(".f32", rb->map, (size_t)need))
+        (fprintf)(stderr, "[AMPED_SCENE_DEPTH] failed to save D32 depth\n");
     stats = amped_depth_summarize((const float *)rb->map, (uint32_t)n, baseline, have_baseline);
     (fprintf)(stderr, "[AMPED_DEPTH_PROBE] phase=%s zeta=%08X host=%ux%u format=D32S8 flip=%llu clear=%g baseline=%d finite=%u nonfinite=%u outside=%u changed=%u min=%g max=%g\n",
               after_clear ? "clear" : "sample", dt->zeta, dt->hw, dt->hh,
@@ -10866,6 +10926,7 @@ static void vk_on_flip(uint32_t surface_offset, uint32_t pitch)
             s_vf->ready_done = s_done_serial >= s_next_serial - 1;
         }
         rt = present_target(surface_offset);
+        scene_depth_arm();
         if (s_amped_color_enabled && !s_amped_color_done && s_presents == s_amped_color_frame
                 && s_amped_color_draws) {
             int i;

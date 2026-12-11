@@ -225,6 +225,8 @@ static const char *const n_frame_pacing[] = { "Automatic", "Low latency", "Smoot
 static const char *const n_fit[]       = { "Letterbox", "Fill 16:10 (crops the sides)", NULL };
 static const char *const n_aniso[]     = { "Off", "2x", "4x", "8x", "16x", NULL };
 static const char *const n_lod[]       = { "Off", "Auto (from the render scale)", "-0.5", "-1.0", "-1.5", NULL };
+static const char *const n_world_quality[] = { "Off", "Low", "Medium", "High", NULL };
+static const char *const n_temporal[] = { "Native", "NVIDIA DLAA", "DLSS Performance", "FSR Performance", NULL };
 static const char *const n_aa[]        = { "Off", "FXAA", "SMAA", NULL };
 static const char *const n_speakers[]  = { "Auto", "Stereo", "5.1", NULL };
 static const char *const n_amped_mix[] = { "Console-style", "Legacy", NULL };
@@ -361,6 +363,9 @@ static constexpr Meta k_meta[XS_COUNT] = {
     /* XS_AMPED_POTATO_MODE */ { XS_AMPED_POTATO_MODE, "Potato Mode", "Targets 30 FPS on slower CPUs. Uses 1x resolution and original textures. Turns off anti-aliasing, anisotropic filtering and CRT. Switch off to restore your settings.", 1, FMT_PLAIN, NULL, 0 },
     /* XS_AMPED_MATCH_REFRESH */ { XS_AMPED_MATCH_REFRESH, "Match fullscreen Hz", "In fullscreen, use the FPS cap or its lowest supported multiple at desktop resolution. Otherwise use the desktop rate.", 1, FMT_PLAIN, NULL, 0 },
     /* XS_AMPED_VSYNC */ { XS_AMPED_VSYNC, "VSync", "Synchronize frames with the display. Switching off permits tearing when supported. Requires a restart.", 1, FMT_PLAIN, NULL, 0 },
+    { XS_AMPED_WORLD_MOTION_BLUR, "Motion blur", "Per-pixel movement blur on the 3D scene. Higher levels use a longer shutter and more samples. HUD, menus and videos stay clear. Changes immediately.", 1, FMT_PLAIN, n_world_quality, 0 },
+    { XS_AMPED_WORLD_DOF, "Depth of field", "Blur strength from 0 (Off) to 100. Adjust by one point or drag the slider. 100 matches the previous High setting. Changes immediately; HUD, menus and videos stay clear.", 1, FMT_PERCENT_OF_MAX, NULL, 0 },
+    { XS_AMPED_TEMPORAL_RENDERING, "Temporal rendering", "Native uses the selected resolution. DLAA smooths edges at full resolution. DLSS and FSR Performance render the world at half width and height. DLAA and DLSS require a compatible NVIDIA GPU.", 1, FMT_PLAIN, n_temporal, 0 },
 };
 /* One entry per setting, in xbox_settings.h's order: a row shows its own
  * label, help and choices only while k_meta[id] is id's (BO-245: a merge
@@ -468,7 +473,8 @@ enum { CS_NONE, CS_ON, CS_ASK, CS_DISCARDED };
  * action armed, or 0 (activate, below). */
 static int s_confirm;
 #if defined(AMPED_UNIFIED_EXPERIMENT)
-static bool s_amped_restart_prompt, s_amped_restart_yes, s_amped_restart_scale;
+static bool s_amped_restart_prompt, s_amped_restart_yes;
+static xs_id s_restart_choice = XS_COUNT;
 static bool s_amped_restart_music;
 static bool s_amped_quit_prompt;
 enum TitleMenu { TITLE_NONE, TITLE_MAIN, TITLE_OPTIONS, TITLE_SOUNDTRACKS };
@@ -1176,6 +1182,11 @@ static int page_rows(int page, Row *r)
 #if defined(AMPED_GRAPHICS_UI_EXPERIMENT)
         SET(XS_GRAPHICS_RENDER_SCALE);
         SET(XS_GRAPHICS_AA);
+#if defined(AMPED_WORLD_FX)
+        SET(XS_AMPED_WORLD_MOTION_BLUR);
+        SET(XS_AMPED_WORLD_DOF);
+        SET(XS_AMPED_TEMPORAL_RENDERING);
+#endif
         SET(XS_AMPED_HD_TEXTURES);
 #if defined(AMPED_UNIFIED_EXPERIMENT)
         SET(XS_AMPED_CRT);
@@ -1242,6 +1253,10 @@ static int page_rows(int page, Row *r)
     case P_GRAPHICS:
         SET(XS_GRAPHICS_RENDER_SCALE); SET(XS_GRAPHICS_ANISO);
         SET(XS_GRAPHICS_AA); SET(XS_GRAPHICS_SHARPEN);
+#if defined(AMPED_WORLD_FX)
+        SET(XS_AMPED_WORLD_MOTION_BLUR); SET(XS_AMPED_WORLD_DOF);
+        SET(XS_AMPED_TEMPORAL_RENDERING);
+#endif
         SET(XS_GRAPHICS_LOD_BIAS);
         if (!nv2a_texscale_held())      /* RECOMP_DEBUG=ui_scale_hold=1 (nv2a_texscale.h) */
             SET(XS_GRAPHICS_UI_SCALE);
@@ -1678,6 +1693,11 @@ static void value_text(xs_id id, char *out, size_t n)
     const xs_setting *s = xbox_SettingGet(id);
     const Meta &m = k_meta[id];
     double v = s->value;
+
+    if (id == XS_AMPED_WORLD_DOF && v == 0.0) {
+        snprintf(out, n, "Off (0)");
+        return;
+    }
 
     switch (s->type) {
     case XS_BOOL:
@@ -2577,7 +2597,7 @@ void xbox_OverlayPoll(void)
         set_open(true, true);
         s_amped_restart_music = true;
         s_amped_restart_prompt = true;
-        s_amped_restart_scale = false;
+        s_restart_choice = XS_COUNT;
         s_amped_restart_yes = false;
         s_amped_restart_error[0] = 0;
     }
@@ -4279,13 +4299,13 @@ static void draw_row(const Row &r, int idx, bool sel, float width, float rh, flo
 
     value_box(dl, LY.x_val0, by0, vr, by1, sel);
 #if defined(AMPED_SETTINGS_EXPERIMENT) && defined(AMPED_GRAPHICS_UI_EXPERIMENT)
-    if (r.id == XS_GRAPHICS_RENDER_SCALE && s->min == 1 && s->max == 4) {
-        /* Four discrete choices, retaining the existing slider's click path. */
-        const char *labels[] = { "Original", "2x", "3x", "4x" };
+    if (r.id == XS_GRAPHICS_RENDER_SCALE && s->min == 1 && (s->max == 4 || s->max == 6)) {
+        const char *labels[] = { "Original", "2x", "3x", "4x", "5x", "6x" };
+        const int count = (int)s->max;
         const float gap = fs * 0.18f;
         const float x0 = LY.x_val0 + gap, x1 = vr - gap;
-        const float cw = (x1 - x0 - 3.0f * gap) / 4.0f;
-        for (int i = 0; i < 4; ++i) {
+        const float cw = (x1 - x0 - (count - 1) * gap) / count;
+        for (int i = 0; i < count; ++i) {
             const float left = x0 + i * (cw + gap);
             const bool active = (int)s->value == i + 1;
             dl->AddRectFilled(ImVec2(left, by0 + gap * 0.5f), ImVec2(left + cw, by1 - gap * 0.5f),
@@ -4296,15 +4316,15 @@ static void draw_row(const Row &r, int idx, bool sel, float width, float rh, flo
         if (*clicked && mp.x >= x0 && mp.x <= x1 && !dim) {
             int i = (int)((mp.x - x0) / (cw + gap));
             if (i < 0) i = 0;
-            if (i > 3) i = 3;
-            *drag_t = (double)i / 3.0;
+            if (i >= count) i = count - 1;
+            *drag_t = (double)i / (count - 1);
         }
         return;
     }
 #endif
     if (s->type == XS_INT || s->type == XS_FLOAT) {
         /* The title's tick bar and the number, in the box. */
-        const float nw = tw(fs, "100%") + fs * 0.2f;
+        const float nw = tw(fs, r.id == XS_AMPED_WORLD_DOF ? "Off (0)" : "100%") + fs * 0.2f;
         const float bx0 = LY.x_val0 + bpad, bx1 = vr - bpad - nw - bpad * 0.6f;
         const float bw = bx1 - bx0;
         double t = (s->value - s->min) / (s->max - s->min);
@@ -5022,10 +5042,10 @@ static void build_pages_inner()
     if (s_amped_restart_prompt || s_amped_quit_prompt) {
         collect_steps();
         const bool quit = s_amped_quit_prompt;
-        const bool scale = !quit && s_amped_restart_scale;
-        if (scale) {
-            while (s_steps[D_LEFT]-- > 0) adjust(XS_GRAPHICS_RENDER_SCALE, -1);
-            while (s_steps[D_RIGHT]-- > 0) adjust(XS_GRAPHICS_RENDER_SCALE, 1);
+        const bool choose = !quit && s_restart_choice != XS_COUNT;
+        if (choose) {
+            while (s_steps[D_LEFT]-- > 0) adjust(s_restart_choice, -1);
+            while (s_steps[D_RIGHT]-- > 0) adjust(s_restart_choice, 1);
             if (s_steps[D_UP] > 0 || s_steps[D_DOWN] > 0)
                 s_amped_restart_yes = !s_amped_restart_yes;
         } else if (s_steps[D_LEFT] > 0 || s_steps[D_RIGHT] > 0
@@ -5037,7 +5057,7 @@ static void build_pages_inner()
         const float x = LY.body_x0 + 0.10f * LY.cw;
         const float y = LY.y_rows + 0.20f * LY.H;
         const float w = LY.body_x1 - LY.body_x0 - 0.20f * LY.cw;
-        const float box_bottom = y + (scale ? 0.32f : 0.22f) * LY.H;
+        const float box_bottom = y + (choose ? 0.32f : 0.22f) * LY.H;
         dl->AddRectFilled(ImVec2(x - 18, y - 18), ImVec2(x + w + 18, box_bottom), col({0x14, 0x3e, 0x72}, 1.0f), 8.0f);
         dl->AddRectFilled(ImVec2(x - 13, y - 13), ImVec2(x + w + 13, box_bottom - 5), col(T->panel, 1.0f), 5.0f);
         dl->AddRect(ImVec2(x - 18, y - 18), ImVec2(x + w + 18, box_bottom), col(T->edge), 8.0f, 0, 2.0f);
@@ -5051,20 +5071,20 @@ static void build_pages_inner()
             dl->AddText(ImGui::GetFont(), LY.hint, ImVec2(x, y + fs * 2.7f), col(T->hint),
                         "Choose No to restart later.");
         float button_y = y + fs * (s_amped_restart_music ? 4.0f : 3.2f);
-        if (scale) {
+        if (choose) {
             ImGui::SetCursorScreenPos(ImVec2(x, button_y));
             if (ImGui::Button("-##scale", ImVec2(fs * 2.0f, fs * 1.5f)))
-                adjust(XS_GRAPHICS_RENDER_SCALE, -1);
+                adjust(s_restart_choice, -1);
             ImGui::SameLine();
-            char scale_label[64];
-            snprintf(scale_label, sizeof scale_label, "Resolution: %dx", (int)xbox_SettingValue(XS_GRAPHICS_RENDER_SCALE));
-            ImGui::TextUnformatted(scale_label);
+            char choice_label[64];
+            value_text(s_restart_choice, choice_label, sizeof choice_label);
+            ImGui::TextUnformatted(choice_label);
             ImGui::SameLine();
             if (ImGui::Button("+##scale", ImVec2(fs * 2.0f, fs * 1.5f)))
-                adjust(XS_GRAPHICS_RENDER_SCALE, 1);
+                adjust(s_restart_choice, 1);
             button_y += fs * 1.8f;
             dl->AddText(ImGui::GetFont(), LY.hint, ImVec2(x, button_y), col(T->hint),
-                        "Left/right: resolution    Up/down: choose No or Yes");
+                        "Left/right: change setting    Up/down: choose No or Yes");
             button_y += fs * 1.2f;
         }
         ImGui::SetCursorScreenPos(ImVec2(x, button_y));
@@ -5361,7 +5381,7 @@ static void build_pages_inner()
         if ((s->flags & XS_RESTART) && s->value != restart_before[i]) {
             memcpy(s_amped_restart_before, restart_before, sizeof restart_before);
             s_amped_restart_prompt = true;
-            s_amped_restart_scale = (i == XS_GRAPHICS_RENDER_SCALE);
+            s_restart_choice = (i == XS_GRAPHICS_RENDER_SCALE || i == XS_AMPED_TEMPORAL_RENDERING) ? (xs_id)i : XS_COUNT;
             s_amped_restart_yes = false;
             s_amped_restart_error[0] = 0;
             break;

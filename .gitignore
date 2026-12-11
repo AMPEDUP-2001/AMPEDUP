@@ -1,5 +1,6 @@
 /Analysis/
 /Amped-Host/build/
+/Amped-Host/build-temporal-tests/
 /Amped-Host/dist/
 /Amped-Host/probes/recomp_*.c
 /Amped-Host/probes/**/recomp_*.c

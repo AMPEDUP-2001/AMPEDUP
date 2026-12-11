@@ -43,6 +43,12 @@ if(AMPED_SDL_CLAIM_DIAGNOSTIC)
 endif()
 file(GLOB RECOMP_SOURCES CONFIGURE_DEPENDS "${AMPED_GENERATED_DIR}/*.c")
 add_executable(amped_recomp src/main.c src/recomp_manual.c ${RECOMP_SOURCES})
+if(AMPED_TEMPORAL_SDK)
+  target_sources(amped_recomp PRIVATE src/temporal_title_state.c)
+  # World FX currently shares the isolated temporal world-input producer.
+  # No NVIDIA/AMD runtime is loaded when no upscaler is selected.
+  target_compile_definitions(xbox_overlay PRIVATE AMPED_WORLD_FX=1)
+endif()
 target_include_directories(amped_recomp PRIVATE "${AMPED_GENERATED_DIR}" "${XBOXRECOMP_DIR}/include")
 target_link_libraries(amped_recomp PRIVATE xboxrecomp d3d11 dxgi dxguid xinput winmm dbghelp)
 option(AMPED_SETTINGS_EXPERIMENT "Build the limited Amped settings overlay experiment" OFF)

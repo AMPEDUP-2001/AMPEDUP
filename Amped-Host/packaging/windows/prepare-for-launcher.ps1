@@ -58,14 +58,14 @@ try {
     Copy-Item -LiteralPath (Join-Path $root 'setup') -Destination $scratch -Recurse
     & (Join-Path $scratch 'setup.ps1') -Image $Game -Destination $stage -NonInteractive -LauncherSetup
     if ($LASTEXITCODE -ne 0) { throw "Game preparation stopped with exit code $LASTEXITCODE." }
-    foreach ($output in @('amped_recomp.exe', 'snow-summit-visible.ahd')) {
+    foreach ($output in @('amped_recomp.exe', 'snow-summit-visible.ahd', 'ampedup_fsr3_vk.dll', 'ampedup_ngx_vk.dll', 'nvngx_dlss.dll')) {
         $path = Join-Path $stage ('Amped-Host/bin/' + $output)
         if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -eq 0) {
             throw "Setup did not produce the required game file $output."
         }
     }
     [IO.File]::WriteAllText((Join-Path $stage '.ampedup-ready'), "1`n")
-    [IO.File]::WriteAllText((Join-Path $stage '.ampedup-runtime-r14'), "14`n")
+    [IO.File]::WriteAllText((Join-Path $stage '.ampedup-runtime-r15'), "15`n")
 
     if ([IO.Directory]::Exists($runtime)) { [IO.Directory]::Move($runtime, $backup) }
     try {

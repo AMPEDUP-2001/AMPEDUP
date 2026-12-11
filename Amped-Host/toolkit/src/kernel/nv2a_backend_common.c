@@ -872,6 +872,19 @@ void nv2a_host_set_aniso(int level)
     s_aniso = aniso_level(level);
 }
 
+static atomic_uint s_world_fx;
+static void world_fx_set(int setting, unsigned shift, unsigned mask, unsigned maximum)
+{
+    unsigned q = setting >= 0 && (unsigned)setting <= maximum ? (unsigned)setting : 0;
+    unsigned old = atomic_load_explicit(&s_world_fx, memory_order_relaxed), value;
+    do { value = (old & ~(mask << shift)) | (q << shift); }
+    while (!atomic_compare_exchange_weak_explicit(&s_world_fx, &old, value,
+                memory_order_release, memory_order_relaxed));
+}
+void nv2a_host_set_world_motion_blur(int quality) { world_fx_set(quality, 0, 3u, 3); }
+void nv2a_host_set_world_dof(int strength) { world_fx_set(strength, NV2A_WORLD_DOF_SHIFT, 127u, 100); }
+unsigned nv2a_host_world_fx(void) { return atomic_load_explicit(&s_world_fx, memory_order_acquire); }
+
 static volatile int s_post_aa = -1;          /* -1: not read yet */
 static volatile float s_sharpen = -1.0f;
 

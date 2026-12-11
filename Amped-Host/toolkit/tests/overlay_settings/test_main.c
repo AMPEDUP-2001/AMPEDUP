@@ -30,6 +30,9 @@ static uint64_t st_lead = 99;
 static int st_overscan = -2, st_fit = -2;
 static float st_gain = -2;
 static struct nv2a_host_opts st_opts;
+static int st_world_blur, st_world_dof;
+void nv2a_host_set_world_motion_blur(int level) { st_world_blur = level; }
+void nv2a_host_set_world_dof(int level) { st_world_dof = level; }
 
 void xbox_InputSetDeadzone(int dz) { st_deadzone = dz; }
 void xbox_InputSetTriggerDeadzone(int dz) { st_trigger = dz; }
@@ -135,7 +138,10 @@ static void test_restart_flags(void)
     for (i = 0; i < XS_COUNT; i++) {
         const xs_setting *s = xbox_SettingGet((xs_id)i);
         int want = i == XS_DISPLAY_ASPECT || i == XS_GRAPHICS_RENDER_SCALE || i == XS_AUDIO_SPEAKERS || i == XS_GRAPHICS_SOFTBODY
-                || i == XS_GAME_LANGUAGE || i == XS_AMPED_NATIVE_WIDE;
+                || i == XS_GAME_LANGUAGE || i == XS_AMPED_NATIVE_WIDE
+                || i == XS_AMPED_ULTRAWIDE || i == XS_AMPED_HD_TEXTURES
+                || i == XS_AMPED_POTATO_MODE || i == XS_AMPED_VSYNC
+                || i == XS_AMPED_TEMPORAL_RENDERING;
 #if defined(__ANDROID__)
         want = want || i == XS_INPUT_VIBRATION;
 #endif
@@ -179,6 +185,73 @@ int main(int argc, char **argv)
     const char *path = "overlay_settings_test.toml";
     const xs_setting *s;
     char *text;
+
+    if (argc>1 && !strncmp(argv[1], "world-dof-", 10)) {
+        const char *name = argv[1]+10, *value = "37";
+        int expected = 37;
+        if (!strcmp(name,"off")) { value="\"off\""; expected=0; }
+        else if (!strcmp(name,"low")) { value="\"low\""; expected=30; }
+        else if (!strcmp(name,"medium")) { value="\"medium\""; expected=60; }
+        else if (!strcmp(name,"high")) { value="\"high\""; expected=100; }
+        else if (!strcmp(name,"negative")) { value="-5"; expected=0; }
+        else if (!strcmp(name,"oversize")) { value="155"; expected=100; }
+        char input[256];
+        snprintf(input,sizeof input,"[graphics]\ndepth_of_field = %s\nworld_motion_blur = \"medium\"\n",value);
+        write_file(path,input); set_env("RECOMP_SETTINGS",path);
+        xbox_SettingsInit("Test"); xbox_SettingsFinish();
+        const xs_setting *dof=xbox_SettingGet(XS_AMPED_WORLD_DOF);
+        CHECK(dof->type==XS_INT && dof->min==0 && dof->max==100);
+        CHECK(xbox_SettingValue(XS_AMPED_WORLD_DOF)==expected && st_world_dof==expected);
+        CHECK(st_world_blur==2 && !xbox_SettingsNeedRestart());
+        xbox_SettingSet(XS_AMPED_WORLD_MOTION_BLUR,3); /* Saving migrates legacy names. */
+        xbox_SettingsFlush();
+        char err[512]; recomp_cfg *cfg=recomp_cfg_load_file(path,err,sizeof err);
+        CHECK(cfg!=NULL);
+        if (cfg) {
+            CHECK(recomp_cfg_type_of(cfg,"graphics.depth_of_field")==RCFG_INT);
+            CHECK(recomp_cfg_int(cfg,"graphics.depth_of_field",-1)==expected);
+            recomp_cfg_free(cfg);
+        }
+        const int strengths[]={0,1,16,30,37,60,99,100};
+        for (unsigned i=0;i<sizeof strengths/sizeof strengths[0];++i) {
+            xbox_SettingSet(XS_AMPED_WORLD_DOF,strengths[i]);
+            CHECK(st_world_dof==strengths[i] && st_world_blur==3);
+            CHECK(!xbox_SettingsNeedRestart());
+        }
+        xbox_SettingsFlush(); cfg=recomp_cfg_load_file(path,err,sizeof err);
+        CHECK(cfg!=NULL);
+        if (cfg) { CHECK(recomp_cfg_int(cfg,"graphics.depth_of_field",-1)==100); recomp_cfg_free(cfg); }
+        remove(path);
+        (fprintf)(stderr,"world DoF strength settings: %d checks, %d failed\n",s_checks,s_fail);
+        return s_fail ? 1 : 0;
+    }
+
+    if (argc>1 && !strncmp(argv[1], "world-blur-", 11)) {
+        int legacy = !strcmp(argv[1], "world-blur-legacy");
+        int mixed = !strcmp(argv[1], "world-blur-mixed");
+        write_file(path, legacy ? "[graphics]\nmotion_blur = \"high\"\n" :
+            mixed ? "[graphics]\nmotion_blur = 0.4\nworld_motion_blur = \"medium\"\n" :
+            "[graphics]\nmotion_blur = \"high\"\nworld_motion_blur = \"low\"\n");
+        set_env("RECOMP_SETTINGS", path);
+        xbox_SettingsInit("Test"); xbox_SettingsFinish();
+        CHECK(st_world_blur == (legacy ? 3 : mixed ? 2 : 1));
+        CHECK(xbox_SettingValue(XS_GRAPHICS_MOTION_BLUR) == (mixed ? 0.4 : 1.0));
+        xbox_SettingSet(XS_AMPED_WORLD_DOF, 1); /* Force unrelated save. */
+        xbox_SettingsFlush();
+        char err[512];
+        recomp_cfg *cfg = recomp_cfg_load_file(path, err, sizeof err);
+        CHECK(cfg != NULL); /* Strict TOML must not contain duplicate keys. */
+        if (cfg) {
+            CHECK(!strcmp(recomp_cfg_string(cfg, "graphics.world_motion_blur", ""),
+                          legacy ? "high" : mixed ? "medium" : "low"));
+            CHECK(recomp_cfg_type_of(cfg, "graphics.motion_blur") == (mixed ? RCFG_FLOAT : RCFG_NONE));
+            recomp_cfg_free(cfg);
+        }
+        CHECK(st_world_dof == 1);
+        remove(path);
+        (fprintf)(stderr, "world blur settings: %d checks, %d failed\n", s_checks, s_fail);
+        return s_fail ? 1 : 0;
+    }
 
     if (argc>1 && !strcmp(argv[1], "wide-file")) {
         write_file(path, "[display]\namped_native_wide = true\n");

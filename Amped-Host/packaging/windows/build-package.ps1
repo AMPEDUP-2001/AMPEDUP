@@ -3,6 +3,9 @@ param(
     [Parameter(Mandatory=$true)][string]$DependencyRoot,
     [string]$ExecutablePath,
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ExpectedExecutableSha256,
+    [string]$GraphicsRuntime,
+    [string]$GraphicsSdkRoot,
+    [string]$VCRedist,
     [string]$ToolArchives,
     [switch]$Online,
     [switch]$RecompLauncher,
@@ -64,6 +67,17 @@ Copy-Item (Join-Path $PSScriptRoot 'launcher-wizard.ps1') $payload
 Copy-Item (Join-Path $PSScriptRoot 'game-language.ps1') $payload
 Copy-Item (Join-Path $PSScriptRoot 'prepare-assets.ps1') $payload
 Copy-Item (Join-Path $PSScriptRoot 'hud-patches.json') $payload
+# Private executable-only packages can still target hosts without temporal support.
+if (-not $GraphicsRuntime -and $ExecutablePath) {
+    $bin = Split-Path -Parent $exe
+    if (Test-Path -LiteralPath (Join-Path $bin 'ampedup_ngx_vk.dll')) { $GraphicsRuntime = $bin }
+}
+if ($sourceSetup -or $GraphicsRuntime) {
+    if (-not $GraphicsRuntime -or -not $GraphicsSdkRoot -or -not $VCRedist) {
+        throw 'Supply GraphicsRuntime, GraphicsSdkRoot and VCRedist to package the temporal graphics build.'
+    }
+    & (Join-Path $PSScriptRoot 'stage-graphics.ps1') -Runtime $GraphicsRuntime -SdkRoot $GraphicsSdkRoot -VCRedist $VCRedist -Payload $payload -Bundle $target -IncludeHeaders:$sourceSetup
+}
 if ($sourceSetup) {
     & (Join-Path $PSScriptRoot 'stage-build-tools.ps1') -Bundle $target -Archives $archiveRoot -WindowsDeps $winDeps -Online:$Online -PreviewSource:$PreviewSource
 } else {

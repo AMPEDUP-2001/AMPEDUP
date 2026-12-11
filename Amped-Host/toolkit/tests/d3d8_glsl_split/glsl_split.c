@@ -78,6 +78,8 @@ int main(void)
         d3d8_vsh_parse(prog, len, &parsed);
         n = d3d8_vsh_generate_glsl(&parsed, D3D8_GLSL_SCREEN_SPACE, buf, (int)sizeof buf);
         check("vsh-ss", i, NVK_STAGE_VERTEX, buf, n);
+        n = d3d8_vsh_generate_motion_glsl(&parsed, buf, (int)sizeof buf);
+        check("vsh-motion", i, NVK_STAGE_COMPUTE, buf, n);
     }
     for (i = 0; i < NCOMB; i++) {
         uint32_t cicw[8], aicw[8], cocw[8], aocw[8];

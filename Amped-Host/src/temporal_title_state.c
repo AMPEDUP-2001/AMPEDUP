@@ -1,0 +1,51 @@
+/* AMPEDUP r14 title state, isolated from the reusable renderer. These anchors
+ * are already used by the shipped HUD/aspect implementation. Never jitter a
+ * preview/menu just because it happens to reuse the main world depth target. */
+#include "../toolkit/src/d3d/nv2a_temporal_sdk.h"
+#include <windows.h>
+#include <stddef.h>
+#include <string.h>
+#include <stdio.h>
+extern ptrdiff_t g_xbox_mem_offset;
+static int title_read(uint32_t address, void *out, size_t size)
+{
+    uint64_t end = (uint64_t)address + size;
+    if (!g_xbox_mem_offset || !((address >= 0x10000 && end <= 0x04000000)
+                              || (address >= 0x80000000 && end <= 0x84000000))) return 0;
+    SIZE_T copied = 0;
+    return ReadProcessMemory(GetCurrentProcess(), (void *)((uintptr_t)g_xbox_mem_offset + address), out, size, &copied)
+        && copied == size;
+}
+static int title_gameplay(uint32_t frame, uint64_t *epoch)
+{
+    static uint32_t previous = UINT32_MAX, last_camera;
+    static uint64_t scene = 1;
+    static unsigned consecutive;
+    static int eligible;
+    if (frame != previous) {
+        uint32_t manager = 0, name = 0, engine = 0, camera = 0;
+        char label[32] = {0};
+        int next = frame == previous + 1u;
+        previous = frame;
+        int valid = title_read(0x19e8b0, &manager, 4) && manager <= UINT32_MAX-0x38
+            && title_read(manager+0x38, &name, 4) && title_read(name,label,sizeof label-1)
+            && title_read(0x18f7c8,&engine,4) && engine <= UINT32_MAX-0x10
+            && title_read(engine+0x10,&camera,4) && camera && !_stricmp(label,"HUD");
+        int changed = last_camera && camera != last_camera;
+        if (!valid || !next || changed) consecutive = 0;
+        if (valid && consecutive < 3) ++consecutive;
+        int current = valid && consecutive == 3;
+        if (current != eligible) {
+            ++scene;
+            (fprintf)(stderr,"[TEMPORAL_TITLE] gameplay=%d epoch=%llu frame=%u camera=%08X\n",
+                current,(unsigned long long)scene,frame,camera);
+        }
+        eligible = current; last_camera = camera;
+    }
+    if (epoch) *epoch = scene;
+    return eligible;
+}
+__attribute__((constructor)) static void temporal_register_title(void)
+{
+    nvk_temporal_sdk_set_gameplay_query(title_gameplay);
+}

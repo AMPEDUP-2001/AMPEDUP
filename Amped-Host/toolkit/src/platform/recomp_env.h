@@ -205,6 +205,7 @@ extern "C" {
     X(VK_PROF,           TRACE, "vk_prof",         NULL,                       "Vulkan flip cost every 300 flips: frame waits, write-backs, submits, GPU time") \
     X(VK_FRAME,          TRACE, "vk_frame",        NULL,                       "=<file>: Vulkan backend, one CSV line per flip: draws, render passes (cleared, loaded, resumed on a target already drawn that frame, empty), queue submits by reason, time in submits, timeline polls, waits and the flip's steps, GPU time from timestamp queries") \
     X(VK_STAGES,         TRACE, "vk_stages",       NULL,                       "=<file>: per-present CPU, post-process, and swapchain GPU timestamps with clock calibration on Windows") \
+    X(TEMPORAL_INPUTS,   TRACE, "temporal_inputs", NULL,                       "Vulkan temporal-upscaling input readiness audit; no upscaler, jitter or resource allocation is enabled") \
     X(VK_BATCH_TRACE,    TRACE, "vk_batches",      NULL,                       "=<file>: per-batch CPU and GPU timings, paired with vk_frame") \
     X(VK_PRESENT_LOG,    TRACE, "vk_present",      NULL,                       "=<file>: Vulkan window, one CSV line per present and per frame displayed (present_wait)") \
     X(POST_GPU,          TRACE, "post_gpu",        NULL,                       "window presenter: each post-process pass's GPU time (FXAA, SMAA's three, CAS) and the scale and overlay's, averaged every 300 presents (Metal; Vulkan: the post passes together)") \

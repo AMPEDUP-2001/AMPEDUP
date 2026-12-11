@@ -50,6 +50,9 @@ foreach ($entry in $flags.PSObject.Properties) {
     $cmakeArgs += "-D$($entry.Name):$($entry.Value.type)=$($entry.Value.value)"
 }
 if ($TemporarySource) {
+    $headers = Join-Path $winDeps 'graphics-sdk'
+    $cmakeArgs += @('-DAMPED_RENDER_SCALE_6_EXPERIMENT:BOOL=ON', '-DAMPED_TEMPORAL_SDK:BOOL=ON',
+        "-DAMPED_STREAMLINE_SDK:PATH=$headers/streamline", "-DAMPED_FSR_SDK:PATH=$headers/fsr")
     # Setup deletes this checkout. Keep its path and build time out of the installed game.
     $cmakeArgs += '-DXBOXRECOMP_TEXUP_SOURCE_FALLBACK:BOOL=OFF'
     $cmakeArgs += '-DCMAKE_EXE_LINKER_FLAGS:STRING=-Wl,--no-insert-timestamp'

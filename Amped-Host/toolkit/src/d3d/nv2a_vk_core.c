@@ -11,6 +11,9 @@
  * normalised float depth the CPU rasteriser keeps.
  */
 #include "nv2a_vk_core.h"
+#ifdef AMPED_TEMPORAL_SDK
+#include "nv2a_temporal_sdk.h"
+#endif
 
 #include <pthread.h>
 #include <stdio.h>
@@ -79,7 +82,7 @@ static int fail(const char *fmt, const char *a, VkResult r)
 
 static int make_instance(const char *const *inst_exts, unsigned n)
 {
-    const char *exts[32];
+    const char *exts[64];
     uint32_t ne = 0, navail = 0, i;
     VkExtensionProperties *avail = NULL;
     VkApplicationInfo app;
@@ -152,6 +155,9 @@ static int make_instance(const char *const *inst_exts, unsigned n)
         fprintf(stderr, "[vulkan] validation layer %s\n", nl ? "on" : "not installed");
         s_core.validation = nl > 0;
     }
+    #ifdef AMPED_TEMPORAL_SDK
+    nvk_temporal_sdk_instance(avail, navail, exts, &ne, 64);
+    #endif
     free(avail);
     memset(&app, 0, sizeof app);
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
@@ -167,6 +173,9 @@ static int make_instance(const char *const *inst_exts, unsigned n)
     r = vkCreateInstance(&ci, NULL, &s_core.inst);
     if (r != VK_SUCCESS)
         return fail("vkCreateInstance failed%s: %s", "", r);
+#ifdef AMPED_TEMPORAL_SDK
+    nvk_temporal_sdk_instance_ready(s_core.inst);
+#endif
     return 1;
 }
 
@@ -204,7 +213,7 @@ static int make_device(void)
     uint32_t npd = 8, i, best_q = 0, navail = 0, ne = 0;
     int best = -1;
     VkExtensionProperties *avail;
-    const char *exts[16];
+    const char *exts[64];
     VkPhysicalDevicePresentIdFeaturesKHR pid, have_pid;
     VkPhysicalDevicePresentWaitFeaturesKHR pw, have_pw;
     int want_pw = 0;
@@ -291,8 +300,6 @@ static int make_device(void)
                && has_ext(avail, navail, VK_KHR_PRESENT_ID_2_EXTENSION_NAME)
                && has_ext(avail, navail, VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME);
 #endif
-    free(avail);
-
     memset(&have13, 0, sizeof have13);
     have13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     memset(&have12, 0, sizeof have12);
@@ -400,6 +407,10 @@ static int make_device(void)
         fprintf(stderr, "[vulkan] %s: no hostQueryReset; occlusion reports are"
                 " fixed (visible)\n", s_core.name);
 
+    #ifdef AMPED_TEMPORAL_SDK
+    nvk_temporal_sdk_features(s_core.phys, avail, navail, &have2, &have12, &have13, &f2, &f12, &f13, exts, &ne, 64);
+    #endif
+    free(avail);
     memset(&qci, 0, sizeof qci);
     qci.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
     qci.queueFamilyIndex = s_core.qfam;
@@ -430,6 +441,9 @@ static int make_device(void)
     }
 #endif
     vkGetDeviceQueue(s_core.dev, s_core.qfam, 0, &s_core.queue);
+    #ifdef AMPED_TEMPORAL_SDK
+    nvk_temporal_sdk_device(&s_core);
+    #endif
 
     vkGetPhysicalDeviceFormatProperties(s_core.phys, VK_FORMAT_D32_SFLOAT_S8_UINT, &fp);
     s_core.depth_format = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)
@@ -656,6 +670,9 @@ void nvk_core_shutdown(void)
         s_diagnostic_idle_cleanup = NULL;
         cleanup(r == VK_SUCCESS);
     }
+    #ifdef AMPED_TEMPORAL_SDK
+    nvk_temporal_sdk_shutdown(r == VK_SUCCESS);
+    #endif
     if (s_core.surface) {
         vkDestroySurfaceKHR(s_core.inst, s_core.surface, NULL);
         XR_NOTICE("[vulkan] teardown: surface destroyed (%.1f ms)\n", shut_ms(&t0));

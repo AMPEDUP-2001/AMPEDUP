@@ -19,8 +19,10 @@ add_executable(overlay_settings_test
 target_include_directories(overlay_settings_test PRIVATE ${XR_SRC}/overlay ${XR_SRC}/enhance
     ${XR_SRC}/platform ${XR_SRC}/input ${XR_SRC}/kernel ${XR_SRC}/apu ${XR_SRC}/d3d ${XR_SRC})
 target_compile_definitions(overlay_settings_test PRIVATE RECOMP_ENV_HAVE_ENHANCE_KEYS)
-if(NOT MSVC)
-    target_compile_options(overlay_settings_test PRIVATE -Wall -Wextra)
+if(MSVC)
+    target_compile_options(overlay_settings_test PRIVATE /FI${XR_SRC}/platform/xr_log.h)
+else()
+    target_compile_options(overlay_settings_test PRIVATE -Wall -Wextra -include ${XR_SRC}/platform/xr_log.h)
 endif()
 if(NOT WIN32)
     target_link_libraries(overlay_settings_test PRIVATE m)
@@ -30,6 +32,17 @@ add_test(NAME overlay_settings COMMAND overlay_settings_test
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME overlay_settings_wide_file COMMAND overlay_settings_test wide-file
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+foreach(case legacy mixed precedence)
+    add_test(NAME overlay_settings_world_blur_${case}
+             COMMAND overlay_settings_test world-blur-${case}
+             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+endforeach()
+
+foreach(case off low medium high numeric negative oversize)
+    add_test(NAME overlay_settings_world_dof_${case}
+             COMMAND overlay_settings_test world-dof-${case}
+             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+endforeach()
 
 option(AMPED_FPS_CAP_TEST "Exercise the Amped experimental cap" OFF)
 if(AMPED_FPS_CAP_TEST)

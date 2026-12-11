@@ -3,7 +3,6 @@
   "format": 1,
   "name": "AMPEDUP!",
   "repo": "AMPEDUP-2001/AMPEDUP",
-  "min": "0.90.0-beta.51",
   "game": {
     "kind": "iso_or_folder",
     "label": "Your European multilingual retail Amped XISO (.iso) or its extracted folder.",
@@ -37,12 +36,13 @@
       "{game}"
     ],
     "label": "Download the build tools and compile AMPEDUP! from your copy. This takes several minutes.",
-    "timeout": 2400,
-    "version": "14",
     "done": [
-      "{install}/runtime/.ampedup-runtime-r14",
+      "{install}/runtime/.ampedup-runtime-r15",
       "{install}/runtime/Amped-Host/bin/amped_recomp.exe",
-      "{install}/runtime/Amped-Host/bin/snow-summit-visible.ahd"
+      "{install}/runtime/Amped-Host/bin/snow-summit-visible.ahd",
+      "{install}/runtime/Amped-Host/bin/ampedup_fsr3_vk.dll",
+      "{install}/runtime/Amped-Host/bin/ampedup_ngx_vk.dll",
+      "{install}/runtime/Amped-Host/bin/nvngx_dlss.dll"
     ]
   },
   "config": [
@@ -162,6 +162,120 @@
       }
     },
     {
+      "id": "temporal-rendering",
+      "label": "Temporal rendering",
+      "help": "Use native rendering, full-resolution DLAA, or performance upscaling. DLAA and DLSS require a supported RTX GPU.",
+      "choices": [
+        {
+          "label": "Native",
+          "set": {
+            "graphics/temporal_rendering": "\"off\""
+          }
+        },
+        {
+          "label": "NVIDIA DLAA",
+          "set": {
+            "graphics/temporal_rendering": "\"dlaa\""
+          }
+        },
+        {
+          "label": "DLSS Performance",
+          "set": {
+            "graphics/temporal_rendering": "\"dlss\""
+          }
+        },
+        {
+          "label": "FSR Performance",
+          "set": {
+            "graphics/temporal_rendering": "\"fsr\""
+          }
+        }
+      ],
+      "defaults": {
+        "graphics/temporal_rendering": "\"off\""
+      }
+    },
+    {
+      "id": "motion-blur",
+      "label": "Motion blur",
+      "help": "Apply per-pixel motion blur to the world before drawing the HUD.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "graphics/world_motion_blur": "\"off\""
+          }
+        },
+        {
+          "label": "Low",
+          "set": {
+            "graphics/world_motion_blur": "\"low\""
+          }
+        },
+        {
+          "label": "Medium",
+          "set": {
+            "graphics/world_motion_blur": "\"medium\""
+          }
+        },
+        {
+          "label": "High",
+          "set": {
+            "graphics/world_motion_blur": "\"high\""
+          }
+        }
+      ],
+      "defaults": {
+        "graphics/world_motion_blur": "\"off\""
+      }
+    },
+    {
+      "id": "depth-of-field",
+      "label": "Depth of field",
+      "help": "Choose a focus strength here or use the in-game slider for any value from 0 to 100.",
+      "choices": [
+        {
+          "label": "0%",
+          "set": {
+            "graphics/depth_of_field": "0"
+          }
+        },
+        {
+          "label": "10%",
+          "set": {
+            "graphics/depth_of_field": "10"
+          }
+        },
+        {
+          "label": "25%",
+          "set": {
+            "graphics/depth_of_field": "25"
+          }
+        },
+        {
+          "label": "50%",
+          "set": {
+            "graphics/depth_of_field": "50"
+          }
+        },
+        {
+          "label": "75%",
+          "set": {
+            "graphics/depth_of_field": "75"
+          }
+        },
+        {
+          "label": "100%",
+          "set": {
+            "graphics/depth_of_field": "100"
+          }
+        }
+      ],
+      "defaults": {
+        "graphics/depth_of_field": "0"
+      }
+    },
+    {
       "id": "scale",
       "label": "Internal resolution",
       "help": "Higher scales sharpen 3D rendering and use more GPU time.",
@@ -189,7 +303,9 @@
           "set": {
             "graphics/render_scale": "4"
           }
-        }
+        },
+        { "label": "5\u00d7", "set": { "graphics/render_scale": "5" } },
+        { "label": "6\u00d7", "set": { "graphics/render_scale": "6" } }
       ],
       "defaults": {
         "graphics/render_scale": "4"

@@ -71,6 +71,7 @@ int xbox_AmpedPotatoPacing(void);
 #include "latency_trace.h"
 #include "d3d/nv2a_vk_glsl.h"
 #include "post_shaders.h"
+#include "temporal_upscale.h"
 #include "hdr_shaders.h"      /* BO-244: the HDR maths shared by both presenters */
 #include "smaa.h"
 #if defined(XBOXRECOMP_HAVE_OVERLAY)
@@ -316,6 +317,33 @@ static uint64_t mono_ns(void)
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 #endif
+}
+
+/* Read-only groundwork: inspect the REAL composited colour handoff. No scene,
+ * depth, velocity or camera data is asserted before its producer exists.
+ * Main thread only, outside timing/pacing's new_frame heuristics. */
+static xr_tu_audit s_temporal_audit;
+
+static void temporal_audit(uint32_t flip, uint32_t rw, uint32_t rh,
+                           uint32_t ow, uint32_t oh)
+{
+    xr_tu_frame f;
+    const char *enabled = recomp_env(RENV_TEMPORAL_INPUTS);
+    if (!enabled || !enabled[0] || !strcmp(enabled, "0"))
+        return;
+    memset(&f, 0, sizeof f);
+    /* A fixed epoch/config is sufficient ONLY for this incomplete-input audit.
+     * Real producers must supply scene and provider-context generations. */
+    f.epoch = f.config = 1;
+    f.frame = flip;
+    f.render = (xr_tu_extent){rw, rh};
+    f.output = (xr_tu_extent){ow, oh};
+    f.inputs = XR_TU_COLOR;
+    f.color = (xr_tu_image_info){f.epoch, f.frame, f.render};
+    if (xr_tu_audit_observe(&s_temporal_audit, &f))
+        fprintf(stderr, "[TEMPORAL_INPUTS] flip=%u render=%ux%u output=%ux%u"
+                " inputs=0x%X issues=0x%X; audit only, original presenter active\n",
+                flip, rw, rh, ow, oh, f.inputs, s_temporal_audit.issues);
 }
 
 enum { STAGE_BEGIN, STAGE_POST_BEGIN, STAGE_POST_END, STAGE_END, STAGE_COUNT };
@@ -2227,6 +2255,13 @@ void fbv_destroy(void)
         pthread_join(s_waiter, NULL);
     }
     fbv_timing_report("presents at exit");
+    if (s_temporal_audit.seen) {
+        fprintf(stderr, "[TEMPORAL_INPUTS] observations=%llu new_frames=%llu repeats=%llu;"
+                " presenter performs no temporal dispatch; backend experiments reported separately\n", (unsigned long long)s_temporal_audit.observations,
+                (unsigned long long)s_temporal_audit.new_frames,
+                (unsigned long long)s_temporal_audit.repeats);
+        memset(&s_temporal_audit, 0, sizeof s_temporal_audit);
+    }
     if (s_csv)
         fclose(s_csv);
     s_csv = NULL;
@@ -3621,6 +3656,8 @@ int fbv_present(SDL_Window *win, int k, uint32_t fw, uint32_t fh, int filter,
         whole = nv2a_present_layout(sw, sh, (uint32_t)s_sc_ext.width,
                                     (uint32_t)s_sc_ext.height, filter, &sr, &r2);
         if (r2.w > 0 && r2.h > 0) {
+            temporal_audit(flip, (uint32_t)sr.w, (uint32_t)sr.h,
+                           (uint32_t)r2.w, (uint32_t)r2.h);
             int lin = filter == NV2A_PRESENT_LINEAR
                       || (filter == NV2A_PRESENT_INTEGER && !whole);
             VkImageBlit b;
