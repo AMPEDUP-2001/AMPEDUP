@@ -41,6 +41,8 @@
 #include "backends/imgui_impl_sdl2.h"
 #if defined(_WIN32) && defined(AMPED_UNIFIED_EXPERIMENT)
 #include <SDL_syswm.h>
+#include "keyboard.h"
+#include "keyboard_sdl.h"
 extern "C" void amped_music_pick_folder(void *owner);
 extern "C" const char *amped_music_status(void);
 extern "C" const char *amped_music_folder_hint(void);
@@ -92,6 +94,10 @@ void  nv2a_host_hdr_pattern(int kind, float x0, float y0, float x1, float y1, fl
 /* ── state ─────────────────────────────────────────────────────────── */
 
 static SDL_Window *s_win;
+#ifdef AMPED_PLAYER_BENCH
+#include "amped_performance.h"
+static char perf_copy_result[72];
+#endif
 static bool s_enabled;          /* RECOMP_OVERLAY is not 0 */
 static bool s_open;
 static float s_alpha;           /* 0..1, the fade */
@@ -141,7 +147,7 @@ static int s_activate, s_back, s_page_delta, s_reset;
 enum { P_DISPLAY, P_GRAPHICS, P_AUDIO, P_INPUT, P_POWER, P_ADVANCED, P_COUNT };
 static const char *const k_page_name[P_COUNT] = {
 #if defined(AMPED_SETTINGS_EXPERIMENT)
-    "Graphics", "Audio", "Audio", "Input", "Power", "Advanced"
+    "Graphics", "Audio", "Controls", "Performance", "Power", "Advanced"
 #else
     "Display", "Graphics", "Audio", "Input", "Power", "Advanced"
 #endif
@@ -152,7 +158,11 @@ static bool s_scroll_to_sel;
 static int visible_page_count()
 {
 #if defined(AMPED_SETTINGS_EXPERIMENT)
-    return 2;
+#ifdef AMPED_PLAYER_BENCH
+    return 4;
+#else
+    return 3;
+#endif
 #else
     return P_COUNT;
 #endif
@@ -397,7 +407,7 @@ enum Action { A_NONE,                                               /* 0 is "no 
               A_CHEAT0, A_CHEAT1, A_CHEAT2, A_CHEAT3,              /* xbox_OverlaySetCheats */
               A_CHEAT_KEEP, A_CHEAT_DISCARD,
               A_HDR_RESET,                                        /* BO-110: HDR levels to the display's */
-              A_RESTART_PIN, A_QUIT };       /* the two rows at the foot of every page: they ask first */
+              A_RESTART_PIN, A_QUIT, A_BENCH_SNOW, A_BENCH_LIVE, A_BENCH_COPY, A_KEYS_DEFAULT, A_KEY_FIRST };
 
 /* The most rows a page has (the Audio page, with the music folder's lines
  * above its settings; the Advanced page with the save and restart rows). */
@@ -477,7 +487,10 @@ static bool s_amped_restart_prompt, s_amped_restart_yes;
 static xs_id s_restart_choice = XS_COUNT;
 static bool s_amped_restart_music;
 static bool s_amped_quit_prompt;
-enum TitleMenu { TITLE_NONE, TITLE_MAIN, TITLE_OPTIONS, TITLE_SOUNDTRACKS };
+enum TitleMenu { TITLE_NONE, TITLE_MAIN, TITLE_OPTIONS, TITLE_SOUNDTRACKS, TITLE_CONTROLS };
+static int capture_binding = -1;
+static char binding_message[128];
+static bool keyboard_prompts() { return xbox_InputActivePadFamily() == XBOX_PAD_FAMILY_KEYBOARD; }
 static std::atomic<unsigned> s_title_menu{TITLE_NONE};
 static std::atomic<bool> s_music_request{false};
 static std::atomic<bool> s_title_row_selected{false};
@@ -1158,6 +1171,41 @@ static int page_rows(int page, Row *r)
 #define SPK(a, t) r[n++] = Row{ R_SPEAKERS, XS_COUNT, (a), (t) }
 #if defined(AMPED_SETTINGS_EXPERIMENT)
     /* AMPEDUP! host settings and menu actions. */
+#ifdef AMPED_PLAYER_BENCH
+    if (page == P_INPUT) {
+        static char status[128], details[1536];
+        amped_perf_text(status,sizeof status,details,sizeof details);
+        ACT(A_BENCH_SNOW,"Run Snow Summit check");
+        ACT(A_BENCH_LIVE,"Record a live run");
+        INFO(status);
+        if (*details) {
+            ACT(A_BENCH_COPY,"Copy report");
+            if (*perf_copy_result) INFO(perf_copy_result);
+            for (char *line=details;line && *line;) {
+                char *next=strchr(line,'\n');
+                if (next) *next++=0;
+                INFO(line);
+                line=next;
+            }
+        } else {
+            INFO("Snow Summit starts from the main menu.");
+            INFO("Live capture records 30 seconds. F8 marks a hitch.");
+        }
+        return n;
+    }
+#endif
+#if defined(_WIN32) && defined(AMPED_UNIFIED_EXPERIMENT)
+    if (page == P_AUDIO) { /* Third tab, Controls in the Amped layout. */
+        static char labels[AK_COUNT][92];
+        for (int i = 0; i < amped_binding_count(); ++i) {
+            snprintf(labels[i], sizeof labels[i], "%s   [%s]", amped_binding_action(i),
+                     capture_binding == i ? "Press a key" : amped_binding_name(i));
+            ACT(A_KEY_FIRST + i, labels[i]);
+        }
+        ACT(A_KEYS_DEFAULT, "Restore default keyboard bindings");
+        return n;
+    }
+#endif
     if (page == P_GRAPHICS) {
         SET(XS_AMPED_AUDIO_MIX);
         SET(XS_AUDIO_SPEAKERS);
@@ -1915,6 +1963,49 @@ static void activate(const Row &r)
 
 static void activate_row(const Row &r)
 {
+#ifdef AMPED_PLAYER_BENCH
+    if (r.kind == R_ACTION && (r.action == A_BENCH_SNOW || r.action == A_BENCH_LIVE)) {
+        SDL_DisplayMode dm={};
+        if(s_win) SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(s_win), &dm);
+        const int caps[]={0,30,60,120};
+        unsigned ci=(unsigned)xbox_SettingValue(XS_AMPED_FPS_CAP);
+        const char *aa[]={"Off","FXAA","SMAA"};
+        char quality[128];
+        snprintf(quality,sizeof quality,"%s | AA %s | HD %s | Blur %s | DoF %.0f%%",
+                 n_temporal[(int)xbox_SettingGet(XS_AMPED_TEMPORAL_RENDERING)->launch],
+                 aa[(int)xbox_SettingValue(XS_GRAPHICS_AA)],
+                 xbox_SettingGet(XS_AMPED_HD_TEXTURES)->launch ? "on" : "off",
+                 n_world_quality[(int)xbox_SettingValue(XS_AMPED_WORLD_MOTION_BLUR)],
+                 xbox_SettingValue(XS_AMPED_WORLD_DOF));
+        if (amped_perf_start(r.action==A_BENCH_SNOW,dm.refresh_rate,ci<4?caps[ci]:0,
+                             (int)xbox_SettingGet(XS_GRAPHICS_RENDER_SCALE)->launch,quality)) {
+            perf_copy_result[0]=0;
+            set_open(false);
+        }
+        return;
+    }
+    if (r.kind == R_ACTION && r.action == A_BENCH_COPY) {
+        char status[128], report[1536];
+        amped_perf_text(status,sizeof status,report,sizeof report);
+        snprintf(perf_copy_result,sizeof perf_copy_result,"%s",
+                 *report && SDL_SetClipboardText(report)==0 ? "Report copied." : "Clipboard unavailable.");
+        return;
+    }
+#endif
+#if defined(_WIN32) && defined(AMPED_UNIFIED_EXPERIMENT)
+    if (r.kind == R_ACTION && r.action >= A_KEY_FIRST) {
+        capture_binding = r.action - A_KEY_FIRST;
+        snprintf(binding_message, sizeof binding_message, "Press a letter, digit, arrow or modifier. Esc cancels.");
+        return;
+    }
+    if (r.kind == R_ACTION && r.action == A_KEYS_DEFAULT) {
+        if (s_confirm != A_KEYS_DEFAULT) { s_confirm = A_KEYS_DEFAULT; return; }
+        s_confirm = 0;
+        snprintf(binding_message, sizeof binding_message, "%s",
+                 amped_binding_save(-1, 0) ? "Could not save bindings." : "Default bindings restored.");
+        return;
+    }
+#endif
     if (s_confirm && !(r.kind == R_ACTION && r.action == s_confirm))
         s_confirm = 0;
     if (r.kind == R_ACTION && (r.action == A_RESTART_PIN || r.action == A_QUIT)) {
@@ -2086,6 +2177,10 @@ static void set_open(bool on, bool from_title)
     if (on == s_open)
         return;
     s_open = on;
+#if defined(AMPED_UNIFIED_EXPERIMENT)
+    capture_binding = -1;
+    binding_message[0] = 0;
+#endif
     clear_nav();
     s_pause_at = on && from_title ? now_ms() + 700 : 0;
     if (on) {
@@ -2221,6 +2316,13 @@ extern "C" void amped_title_menu_command(unsigned command)
         s_title_row_ready_at.store(now_ms() + 320);
         s_title_menu.store(TITLE_SOUNDTRACKS);
         break;
+    case 12:
+        s_title_row_ready_at.store(now_ms() + 200);
+        s_title_menu.store(TITLE_CONTROLS);
+        break;
+    case 13:
+        s_open_request.store(4);
+        break;
     case 9:
         s_music_request.store(true);
         break;
@@ -2281,6 +2383,12 @@ int xbox_OverlayEvent(const SDL_Event *ev)
 
     switch (ev->type) {
     case SDL_WINDOWEVENT:
+#if defined(AMPED_UNIFIED_EXPERIMENT)
+        if (ev->window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+            capture_binding = -1;
+            binding_message[0] = 0;
+        }
+#endif
         if (ev->window.event == SDL_WINDOWEVENT_FOCUS_LOST
                 || ev->window.event == SDL_WINDOWEVENT_MINIMIZED
                 || ev->window.event == SDL_WINDOWEVENT_HIDDEN)
@@ -2295,6 +2403,32 @@ int xbox_OverlayEvent(const SDL_Event *ev)
         SDL_Keycode k = ev->key.keysym.sym;
         if (ev->key.repeat)
             break;
+#ifdef AMPED_PLAYER_BENCH
+        if (!s_open && k==SDLK_F8 && amped_perf_mark(xbox_HostNowNs())) return 1;
+#endif
+#if defined(_WIN32) && defined(AMPED_UNIFIED_EXPERIMENT)
+        if (s_open && capture_binding >= 0) {
+            if (k == SDLK_ESCAPE) {
+                capture_binding = -1;
+                binding_message[0] = 0;
+            } else {
+                int vk = xbox_InputSdlKeyToVk(k);
+                if (!vk) {
+                    snprintf(binding_message, sizeof binding_message, "Unsupported key. Try a letter, digit or arrow.");
+                    return 1;
+                }
+                int result = amped_binding_save(capture_binding, vk);
+                if (result > 0) {
+                    snprintf(binding_message, sizeof binding_message, "Already used by %s. Choose another key.", amped_binding_action(result-1));
+                } else {
+                    snprintf(binding_message, sizeof binding_message, "%s",
+                             result < 0 ? "Could not save the key binding." : "Binding saved.");
+                    capture_binding = -1;
+                }
+            }
+            return 1;
+        }
+#endif
         if (k == SDLK_F1 || (k == SDLK_COMMA && (ev->key.keysym.mod & KMOD_GUI))) {
             hot_toggle();
             return 1;
@@ -2351,6 +2485,15 @@ int xbox_OverlayEvent(const SDL_Event *ev)
     case SDL_CONTROLLERBUTTONDOWN:
     case SDL_CONTROLLERBUTTONUP: {
         bool down = ev->type == SDL_CONTROLLERBUTTONDOWN;
+#if defined(AMPED_UNIFIED_EXPERIMENT)
+        if (s_open && capture_binding >= 0) {
+            if (down && ev->cbutton.button == SDL_CONTROLLER_BUTTON_B) {
+                capture_binding = -1;
+                binding_message[0] = 0;
+            }
+            return 1;
+        }
+#endif
         unsigned bit = 1u << ((unsigned)ev->cbutton.which & 31u);
         int b = ev->cbutton.button;
 
@@ -2510,6 +2653,7 @@ static void test_poll()
         line[strcspn(line, "\r\n")] = 0;
         fprintf(stderr, LOGP "test: %s\n", line);
         if (!strncmp(line, "key ", 4)) {
+            if (line[4] >= 'a' && line[4] <= 'z' && !line[5] && line[4] != 'q' && line[4] != 'e') test_key(line[4], 0);
             for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++)
                 if (!strcmp(line + 4, keys[i].name))
                     test_key(keys[i].sym, keys[i].mod);
@@ -2591,6 +2735,13 @@ void xbox_OverlayPoll(void)
         return;
     std::lock_guard<std::mutex> g(s_ov_mu);
     test_poll();
+#ifdef AMPED_PLAYER_BENCH
+    if (amped_perf_poll(s_open, s_win && (SDL_GetWindowFlags(s_win) & SDL_WINDOW_INPUT_FOCUS))) {
+        s_page = P_INPUT;  // Performance in the AMPEDUP menu
+        s_sel[s_page] = 3;  // Copy report
+        set_open(true);
+    }
+#endif
 
 #if defined(_WIN32) && defined(AMPED_UNIFIED_EXPERIMENT)
     if (!s_open && s_title_menu.load() == TITLE_SOUNDTRACKS && amped_music_take_restart_prompt()) {
@@ -2606,6 +2757,7 @@ void xbox_OverlayPoll(void)
     const int open_request = s_open_request.exchange(0);
     if (open_request && !s_open) {
 #if defined(AMPED_SETTINGS_EXPERIMENT)
+        if (open_request == 4) s_page = P_AUDIO;
         if (open_request == 3)
             s_page = P_DISPLAY;
 #endif
@@ -2660,7 +2812,8 @@ void xbox_OverlayPoll(void)
     if (s_back > 0) {
         s_back = 0;
 #if defined(AMPED_UNIFIED_EXPERIMENT)
-        if (s_open && s_amped_quit_prompt) {
+        if (s_open && capture_binding >= 0) { capture_binding = -1; binding_message[0] = 0; }
+        else if (s_open && s_amped_quit_prompt) {
             set_open(false);
         } else if (s_open && s_amped_restart_prompt) {
             amped_cancel_restart_prompt();
@@ -4560,7 +4713,7 @@ static void draw_header(ImDrawList *dl)
         const float sz = LY.tab, cy = 0.162f * LY.H;
         const float center = LY.cx + LY.cw * 0.5f;
         for (int i = 0; i < visible_page_count(); ++i) {
-            const float x = center + (i ? 0.09f : -0.09f) * LY.cw;
+            const float x = center + (i - 1) * 0.18f * LY.cw;
             const char *label = caps(k_page_name[i]);
             const float width = tw(sz, label);
             txt(dl, sz, ImVec2(x - width * 0.5f, top_for(cy, sz)), col(i == s_page ? T->attn : T->hint), label);
@@ -4818,6 +4971,14 @@ static bool row_hint(const Row &r, char *hint, size_t n)
 {
     bool locked_out = false;
     hint[0] = 0;
+#if defined(AMPED_UNIFIED_EXPERIMENT)
+    if (r.kind == R_ACTION && r.action >= A_KEYS_DEFAULT) {
+        const char *message = binding_message[0] ? binding_message : "Select an action, then press its new key.";
+        if (r.action == A_KEYS_DEFAULT && s_confirm == A_KEYS_DEFAULT) message = "Select again to restore every default binding.";
+        snprintf(hint, n, "%s", message);
+        return false;
+    }
+#endif
     if (r.kind == R_SETTING) {
         const xs_setting *s = xbox_SettingGet(r.id);
         locked_out = s->locked;
@@ -5373,6 +5534,15 @@ static void build_pages_inner()
                  act_name(0), act_name(3), act_name(1));
         foot_set(keys);
     }
+#if defined(AMPED_UNIFIED_EXPERIMENT)
+    if (s_page == P_AUDIO) {
+        if (capture_binding >= 0)
+            foot_set("Press a new key      Esc  cancel");
+        else
+            foot_set(pad_hints() ? "D-pad  select      A  bind      B  close"
+                                 : "Arrows  select      Enter  bind      Esc  close");
+    } else
+#endif
     foot_prompts();
     draw_footer(dl);
 #if defined(AMPED_UNIFIED_EXPERIMENT)
@@ -5395,7 +5565,11 @@ static void build_pages_inner()
         s_rows_t0 = 0;
     /* A page change shows from the next frame. */
     if (s_page_delta) {
-        s_page = (s_page + (s_page_delta > 0 ? 1 : -1) + visible_page_count()) % visible_page_count();
+#if defined(AMPED_UNIFIED_EXPERIMENT)
+        capture_binding = -1;
+        binding_message[0] = 0;
+#endif
+        s_page = (s_page + s_page_delta % visible_page_count() + visible_page_count()) % visible_page_count();
         s_page_delta = 0;
         menusnd_play(XBOX_OVERLAY_SND_PAGE);
         rows_in_page();
@@ -5550,7 +5724,7 @@ static void draw_title_row(unsigned menu, ImVec2 disp, float dt)
     const float x = (disp.x - w) * 0.5f;
     const float y = (disp.y - h) * 0.5f;
 #ifdef _WIN32
-    if (menu == TITLE_SOUNDTRACKS) {
+    if (menu == TITLE_SOUNDTRACKS || menu == TITLE_CONTROLS) {
         ImDrawList *dl = ImGui::GetBackgroundDrawList();
         Face body(s_f_body, SHEAR);
         const float size = h * 0.032f;
@@ -5560,8 +5734,11 @@ static void draw_title_row(unsigned menu, ImVec2 disp, float dt)
             txt(dl, size, ImVec2(at.x + 1, at.y + 1), IM_COL32_BLACK, text);
             txt(dl, size, at, IM_COL32_WHITE, text);
         };
-        caption(amped_music_folder_hint(), 0.943f);
-        if (const char *status = amped_music_status())
+        char hint[180];
+        const char *label = menu == TITLE_CONTROLS ? "Keyboard bindings" : amped_music_folder_hint() + 4;
+        snprintf(hint, sizeof hint, "[%s]  %s", keyboard_prompts() ? amped_binding_primary(AK_Y) : "Y", label);
+        caption(hint, 0.943f);
+        if (menu == TITLE_SOUNDTRACKS) if (const char *status = amped_music_status())
             caption(status, 0.056f);
         return;
     }

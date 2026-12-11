@@ -148,6 +148,13 @@ try {
         }
     }
     if (-not (Test-Path -LiteralPath $installedExe -PathType Leaf)) { throw 'The game executable is missing from the installation.' }
+    if ($buildFromDisc -and -not $LauncherSetup) {
+        . (Join-Path $sourceRoot 'update-core.ps1')
+        $buildId = (Get-Content -LiteralPath (Join-Path $sourceRoot 'native-build-id.txt') -Raw).Trim()
+        Write-UpdateJson (Join-Path $Destination 'ampedup-install.json') @{
+            schema = 1; native = Get-NativeBuildReceipt $Destination $buildId
+        }
+    }
     if ($progress) { $label.Text = 'Preparing game resources...'; $progress.Refresh(); [Windows.Forms.Application]::DoEvents() }
     Set-InstallStatus 'Preparing the game...' 0.94
     if (-not $buildFromDisc) {
@@ -156,16 +163,8 @@ try {
     }
     if (-not $NonInteractive) {
         if ($progress) { $progress.Close(); $progress.Dispose(); $progress = $null }
-        $desktop = [Environment]::GetFolderPath('DesktopDirectory')
-        $shortcutPath = Join-Path $desktop 'AMPEDUP!.lnk'
-        if (Test-Path -LiteralPath $shortcutPath) {
-            $shortcutPath = Join-Path $desktop ('AMPEDUP! ' + [Guid]::NewGuid().ToString('N').Substring(0,8) + '.lnk')
-        }
-        $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
-        $shortcut.TargetPath = Join-Path $Destination 'AMPEDUP!.exe'
-        $shortcut.WorkingDirectory = $Destination
-        $shortcut.IconLocation = (Join-Path $Destination 'ampedup.ico') + ',0'
-        $shortcut.Save()
+        . (Join-Path $Destination 'tools/play-shortcuts.ps1')
+        New-AmpedDesktopShortcuts -InstallRoot $Destination
         [Windows.Forms.MessageBox]::Show("Installation complete. Start AMPEDUP! from your desktop.`n`n$Destination", 'AMPEDUP!', 'OK', 'Information') | Out-Null
     }
     Set-InstallStatus 'Installation complete.'

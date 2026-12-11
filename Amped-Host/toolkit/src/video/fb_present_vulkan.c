@@ -43,6 +43,9 @@
 
 #include <SDL.h>
 #include <SDL_vulkan.h>
+#ifdef AMPED_PLAYER_BENCH
+#include "../overlay/amped_performance.h"
+#endif
 #if defined(__ANDROID__)
 #include <SDL_syswm.h>
 #endif
@@ -3945,6 +3948,10 @@ int fbv_present(SDL_Window *win, int k, uint32_t fw, uint32_t fh, int filter,
         if (s_keep_repeat)
             s_cnt_refill++;
         else if (flip != s_cnt_last_flip) {
+#if defined(AMPED_PLAYER_BENCH)
+            if (pr == VK_SUCCESS || pr == VK_SUBOPTIMAL_KHR)
+                amped_perf_present(t, C->name, (int)s_sc_ext.width, (int)s_sc_ext.height);
+#endif
             s_cnt_new++;
             s_cnt_last_flip = flip;
         } else

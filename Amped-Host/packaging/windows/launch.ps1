@@ -40,7 +40,7 @@ try {
     $settings = Join-Path $profile 'settings.toml'
     foreach ($dir in @($profile, $saves, (Join-Path $profile 'logs'))) { [void][IO.Directory]::CreateDirectory($dir) }
     if (-not (Test-Path -LiteralPath $settings)) {
-        $config = "[display]`namped_native_wide = true`n`n[graphics]`nrender_scale = 4`naniso = `"16x`"`naa = `"off`"`namped_crt = true`n"
+        $config = [IO.File]::ReadAllText((Join-Path $root 'tools/initial-settings.toml'))
         $f = [IO.File]::Open($settings, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
         try { $b = [Text.UTF8Encoding]::new($false).GetBytes($config); $f.Write($b,0,$b.Length) } finally { $f.Dispose() }
     }

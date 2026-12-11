@@ -65,6 +65,10 @@ $options.snow_gather = [bool]$SnowGather
 $options | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $payload 'package-options.json') -Encoding Ascii
 Copy-Item (Join-Path $PSScriptRoot 'launcher-wizard.ps1') $payload
 Copy-Item (Join-Path $PSScriptRoot 'game-language.ps1') $payload
+Copy-Item (Join-Path $PSScriptRoot 'play-shortcuts.ps1') (Join-Path $payload 'tools/play-shortcuts.ps1')
+Copy-Item (Join-Path $PSScriptRoot 'launcher-graphics.ps1') (Join-Path $payload 'tools/launcher-graphics.ps1')
+Copy-Item (Join-Path $hostDir '../recomplauncher.json') (Join-Path $payload 'tools/graphics-options.json')
+Copy-Item (Join-Path $PSScriptRoot 'initial-settings.toml') (Join-Path $payload 'tools/initial-settings.toml')
 Copy-Item (Join-Path $PSScriptRoot 'prepare-assets.ps1') $payload
 Copy-Item (Join-Path $PSScriptRoot 'hud-patches.json') $payload
 # Private executable-only packages can still target hosts without temporal support.
@@ -129,9 +133,12 @@ if ($RecompLauncher) {
     if ($sourceSetup) {
         # A small source-only updater accompanies either setup edition. Build
         # tools are downloaded on demand; no user disc files/native game build.
+        & (Join-Path $PSScriptRoot 'native-build-id.ps1') -Bundle $target |
+            Set-Content -LiteralPath (Join-Path $target 'native-build-id.txt') -Encoding Ascii
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'update-core.ps1') -Destination $target
         $updateRoot = Join-Path $target 'updater-input'
         [void][IO.Directory]::CreateDirectory($updateRoot)
-        foreach ($name in @('payload','source.zip','source-revision.txt','build-from-disc.ps1','get-build-tools.ps1','build-tool-archives.json','windows-deps','disc-manifest.json','ampedup.ico')) {
+        foreach ($name in @('payload','source.zip','source-revision.txt','build-from-disc.ps1','get-build-tools.ps1','build-tool-archives.json','windows-deps','disc-manifest.json','ampedup.ico','native-build-id.txt')) {
             Copy-Item -LiteralPath (Join-Path $target $name) -Destination $updateRoot -Recurse
         }
         foreach ($name in @('update.ps1','update-core.ps1','update-wizard.ps1')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $updateRoot }

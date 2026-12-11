@@ -541,6 +541,10 @@ int main(int argc, char **argv)
 #if defined(AMPED_SETTINGS_EXPERIMENT)
     /* This build is opt-in and uses the caller's isolated save/settings path. */
     xbox_SettingsInit("Amped");
+#ifdef _WIN32
+    extern void amped_bindings_load(void);
+    amped_bindings_load();
+#endif
 #if defined(AMPED_UNIFIED_EXPERIMENT)
     xbox_SettingsGameDefault("AMPED_FPS_CAP", "60");
     if (!xbox_SettingGet(XS_AMPED_FPS_CAP)->user && !xbox_SettingGet(XS_AMPED_FPS_CAP)->locked)

@@ -301,6 +301,48 @@ def menu_edits(data, replacements=None, native=False):
     deltas[name] = sum(len(payload) - size for _, size, payload in edits)
     archive_edits.extend(edits)
 
+    if native:
+        # Controller Setup keeps the disc layouts; its unused Y opens PC bindings.
+        for name in ('controllermenu.blua', 'guiscene.blua'):
+            offset, length = entries[name]
+            reader = Reader(data, offset)
+            functions = reader.parse()
+            if reader.pos != offset + length:
+                raise ValueError(f'Unexpected chunk boundary for {name}')
+            edits = []
+            if name == 'controllermenu.blua':
+                top = Prototype(functions[0], edits)
+                assignment = op('SETTABLE', 2, 1, top.key('listbox'))
+                if top.words.count(assignment) != 1 or 'YButton' in top.constants:
+                    raise ValueError('Controller listbox layout changed')
+                top.insert(top.words.index(assignment), top.set(2, 'YButton', 13))
+                top.finish()
+                dispatch = Prototype(functions[1], edits)
+                words = []
+                for action, command in ((7, 12), (11, 7), (13, 13)):
+                    body = dispatch.notify(command)
+                    words.extend([op('TESTNE', 0, 0, dispatch.key(float(action))),
+                                  ab('CJMP', 0, 131071 + len(body)), *body])
+                dispatch.insert(0, words)
+                dispatch.finish()
+            else:
+                # Translate the assembled, already localized footer once, before
+                # GuiScene passes it to the original animated text control.
+                footer = Prototype(functions[10], edits)
+                anchor = footer.global_(5, 'SetGuiSceneTextNode')
+                if footer.words.count(anchor) != 1:
+                    raise ValueError('Unexpected native button footer')
+                footer.insert(footer.words.index(anchor), [
+                    ab('SETGLOBAL', 4, footer.const('AmpedRawFooter')),
+                    footer.global_(5, 'LaunchXboxDemos'), integer(6, 14),
+                    op('MOVE', 7, 4), op('CALL', 5, 2, 1), op('MOVE', 4, 5)])
+                footer.finish()
+                hide = Prototype(functions[11], edits)
+                hide.insert(0, [op('LOADNIL', 0, 0), ab('SETGLOBAL', 0, hide.const('AmpedRawFooter'))])
+                hide.finish()
+            deltas[name] = sum(len(payload) - size for _, size, payload in edits)
+            archive_edits.extend(edits)
+
     return sorted(archive_edits + directory_edits(data, entries, deltas))
 
 

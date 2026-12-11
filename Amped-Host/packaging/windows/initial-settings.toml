@@ -1,0 +1,8 @@
+[display]
+amped_native_wide = true
+
+[graphics]
+render_scale = 4
+aniso = "16x"
+aa = "off"
+amped_crt = true

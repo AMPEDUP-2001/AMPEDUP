@@ -7,7 +7,7 @@ $form = New-Object Windows.Forms.Form
 $form.Text = 'AMPEDUP!'
 $form.Icon = New-Object Drawing.Icon((Join-Path $PSScriptRoot 'ampedup.ico'))
 $form.StartPosition = 'CenterScreen'
-$form.ClientSize = New-Object Drawing.Size(570, 285)
+$form.ClientSize = New-Object Drawing.Size(570, 315)
 $form.FormBorderStyle = 'FixedDialog'
 $form.MaximizeBox = $false
 $form.BackColor = [Drawing.Color]::FromArgb(10, 23, 39)
@@ -80,6 +80,25 @@ $tip.SetToolTip($updates, 'Standalone: download Update-AMPEDUP.exe from the late
 $form.Controls.Add($updates)
 $close = New-LauncherButton 'Close' 420 115
 $close.Add_Click({ $form.Close() }); $form.Controls.Add($close)
+$shortcuts = New-LauncherButton 'Create TV play and settings shortcuts' 32 362
+$shortcuts.Top = 251
+$shortcuts.Add_Click({
+    try {
+        . (Join-Path $PSScriptRoot 'tools/play-shortcuts.ps1')
+        New-AmpedDesktopShortcuts -InstallRoot $PSScriptRoot
+        $shortcuts.Text = 'Desktop shortcuts ready'
+    } catch { [void][Windows.Forms.MessageBox]::Show($form, $_.Exception.Message, 'AMPEDUP!', 'OK', 'Error') }
+})
+$form.Controls.Add($shortcuts)
+$graphics = New-LauncherButton 'Graphics...' 420 115
+$graphics.Top = 251
+$graphics.Add_Click({
+    try {
+        . (Join-Path $PSScriptRoot 'tools/launcher-graphics.ps1')
+        Show-AmpedLauncherGraphics $form $reader $profileFile
+    } catch { [void][Windows.Forms.MessageBox]::Show($form, $_.Exception.Message, 'Graphics settings', 'OK', 'Error') }
+})
+$form.Controls.Add($graphics)
 $form.AcceptButton = $play; $form.CancelButton = $close
 [void]$form.ShowDialog()
 $form.Dispose()

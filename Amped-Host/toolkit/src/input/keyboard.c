@@ -6,7 +6,7 @@
  * The whole point of a recompilation is to be able to look at the thing
  * running, and a build nobody can press a button in cannot be looked at.
  *
- * On by default (not on Android), with a fixed map; RECOMP_KEYBOARD=0 turns
+ * On by default (not on Android), with the original map by default; RECOMP_KEYBOARD=0 turns
  * it off, =1 on. It only ever answers for port 0, and is merged on top of a
  * pad connected there (input_core.c), so a real controller keeps working
  * beside it.
@@ -20,6 +20,9 @@
 #include "recomp_env.h"
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <wchar.h>
+#include <stdatomic.h>
 #include <string.h>
 
 /* Reading this needs no lock. Each entry is written only by the window's
@@ -57,7 +60,7 @@ int xbox_FramebufferKeyDown(int vk)
     return s_key_down[vk] != 0;
 }
 
-/* The one map, on every host, fixed (no remapping). Driving is on the
+/* Default bindings on every host. Driving is on the
  * letters and the arrows both: W and Up the accelerator (right trigger), S
  * and Down the brake (left trigger), A D and Left Right the left stick. The
  * arrows are also the d-pad, so they move through the menus; a menu takes
@@ -98,22 +101,149 @@ static int amped_axes_on(void)
     return enabled;
 }
 
+/* Extra directions used by Amped, following the original shared map. */
+static const xbox_key_row extra_rows[] = {
+    {"R", {'R'}, XBOX_KEY_AXIS, XBOX_KEY_LY,  1, "Left stick up"},
+    {"F", {'F'}, XBOX_KEY_AXIS, XBOX_KEY_LY, -1, "Left stick down"},
+    {"J", {'J'}, XBOX_KEY_AXIS, XBOX_KEY_RX, -1, "Right stick left"},
+    {"L", {'L'}, XBOX_KEY_AXIS, XBOX_KEY_RX,  1, "Right stick right"},
+    {"I", {'I'}, XBOX_KEY_AXIS, XBOX_KEY_RY,  1, "Right stick up"},
+    {"K", {'K'}, XBOX_KEY_AXIS, XBOX_KEY_RY, -1, "Right stick down"},
+    {"", {0}, XBOX_KEY_BUTTON, XBOX_GAMEPAD_LEFT_THUMB, 0, "Left stick click"},
+    {"", {0}, XBOX_KEY_BUTTON, XBOX_GAMEPAD_RIGHT_THUMB, 0, "Right stick click"}
+};
+enum { BINDING_COUNT = sizeof xbox_key_map / sizeof *xbox_key_map
+                     + sizeof extra_rows / sizeof *extra_rows };
+_Static_assert(BINDING_COUNT == AK_COUNT, "binding IDs must match their saved rows");
+/* Zero uses both original keys. An override replaces the entire action. */
+static atomic_uchar overrides[BINDING_COUNT];
+static atomic_uint binding_generation;
+unsigned amped_binding_generation(void) { return atomic_load(&binding_generation); }
+
+static const xbox_key_row *binding_row(int i)
+{
+    return (size_t)i < xbox_key_map_count ? &xbox_key_map[i] : &extra_rows[i - xbox_key_map_count];
+}
+int amped_binding_count(void) { return BINDING_COUNT; }
+const char *amped_binding_action(int i) { return binding_row(i)->guest; }
+static const char *key_name(int vk)
+{
+    static const char letters[][2] = {
+        "A","B","C","D","E","F","G","H","I","J","K","L","M",
+        "N","O","P","Q","R","S","T","U","V","W","X","Y","Z"
+    };
+    static const char digits[][2] = {"0","1","2","3","4","5","6","7","8","9"};
+    if (vk >= 'A' && vk <= 'Z') return letters[vk-'A'];
+    if (vk >= '0' && vk <= '9') return digits[vk-'0'];
+    switch (vk) {
+    case XBOX_VK_BACK: return "Backspace";
+    case XBOX_VK_RETURN: return "Enter";
+    case XBOX_VK_SHIFT: return "Shift";
+    case XBOX_VK_CONTROL: return "Ctrl";
+    case XBOX_VK_ESCAPE: return "Esc";
+    case XBOX_VK_SPACE: return "Space";
+    case XBOX_VK_LEFT: return "Left";
+    case XBOX_VK_RIGHT: return "Right";
+    case XBOX_VK_UP: return "Up";
+    case XBOX_VK_DOWN: return "Down";
+    }
+    return NULL;
+}
+const char *amped_binding_primary(int row)
+{
+    int key = atomic_load(&overrides[row]);
+    const char *name = key_name(key ? key : binding_row(row)->vk[0]);
+    return name ? name : "Unbound";
+}
+const char *amped_binding_name(int row)
+{
+    int vk = atomic_load(&overrides[row]);
+    if (vk) return key_name(vk);
+    const char *name = binding_row(row)->keys;
+    return *name ? name : "Unbound";
+}
+static int uses_key(int i, int vk)
+{
+    int code = atomic_load(&overrides[i]);
+    const xbox_key_row *row = binding_row(i);
+    return vk && (code ? code == vk : (row->vk[0] == vk || row->vk[1] == vk));
+}
+static int active_rows(void)
+{
+    return amped_axes_on() ? BINDING_COUNT : (int)xbox_key_map_count;
+}
 static int vk_mapped(int vk)
 {
-    for (size_t i = 0; i < xbox_key_map_count; i++)
-        if (xbox_key_map[i].vk[0] == vk || (xbox_key_map[i].vk[1] && xbox_key_map[i].vk[1] == vk))
-            return 1;
-    if (amped_axes_on() && (vk == 'R' || vk == 'F' || vk == 'I' ||
-                            vk == 'K' || vk == 'J' || vk == 'L'))
-        return 1;
+    for (int i = 0, n = active_rows(); i < n; ++i)
+        if (uses_key(i, vk)) return 1;
     return 0;
 }
-
-static int row_held(const xbox_key_row *r)
+static int row_held(int i)
 {
-    return xbox_FramebufferKeyDown(r->vk[0])
-        || (r->vk[1] && xbox_FramebufferKeyDown(r->vk[1]));
+    int code = atomic_load(&overrides[i]);
+    if (code) return xbox_FramebufferKeyDown(code);
+    const xbox_key_row *row = binding_row(i);
+    return (row->vk[0] && xbox_FramebufferKeyDown(row->vk[0]))
+        || (row->vk[1] && xbox_FramebufferKeyDown(row->vk[1]));
 }
+#ifdef _WIN32
+/* Load before polling begins. Keep the small versioned map beside settings.
+ * Replace the file first so an I/O failure leaves the active map intact. */
+static wchar_t binding_path[32768];
+void amped_bindings_load(void)
+{
+    const wchar_t *settings = _wgetenv(L"RECOMP_SETTINGS");
+    if (!settings || !*settings) return;
+    const wchar_t *slash = wcsrchr(settings, L'\\'), *other = wcsrchr(settings, L'/');
+    if (!slash || (other && other > slash)) slash = other;
+    size_t dir = slash ? (size_t)(slash - settings + 1) : 0;
+    if (dir + 40 >= sizeof binding_path / sizeof *binding_path) return;
+    wmemcpy(binding_path, settings, dir);
+    wcscpy(binding_path + dir, L"keyboard-v1.cfg");
+    FILE *f = _wfopen(binding_path, L"rb");
+    if (!f) return;
+    unsigned char keys[BINDING_COUNT];
+    int valid = fread(keys, 1, sizeof keys, f) == sizeof keys && fgetc(f) == EOF;
+    fclose(f);
+    for (int i = 0; valid && i < BINDING_COUNT; ++i) {
+        if (!keys[i]) continue;
+        if (!key_name(keys[i])) valid = 0;
+        for (int j = 0; j < BINDING_COUNT; ++j) {
+            if (j == i) continue;
+            const xbox_key_row *row = binding_row(j);
+            if (keys[j] ? keys[i] == keys[j] : (keys[i] == row->vk[0] || keys[i] == row->vk[1]))
+                valid = 0;
+        }
+    }
+    if (valid) for (int i = 0; i < BINDING_COUNT; ++i) atomic_store(&overrides[i], keys[i]);
+    else fprintf(stderr, "[INPUT] Invalid keyboard bindings; using defaults.\n");
+}
+int amped_binding_save(int row, int vk)
+{
+    if (row < -1 || row >= BINDING_COUNT || !*binding_path) return -1;
+    if (row >= 0) {
+        if (!key_name(vk)) return -1;
+        if (uses_key(row, vk)) return 0;
+        for (int i = 0; i < BINDING_COUNT; ++i)
+            if (i != row && uses_key(i, vk)) return i + 1;
+    }
+    unsigned char keys[BINDING_COUNT];
+    for (int i = 0; i < BINDING_COUNT; ++i)
+        keys[i] = row < 0 ? 0 : (i == row ? vk : atomic_load(&overrides[i]));
+    wchar_t temporary[32768];
+    swprintf(temporary, sizeof temporary / sizeof *temporary, L"%ls.%lu.tmp", binding_path, GetCurrentProcessId());
+    FILE *f = _wfopen(temporary, L"wb");
+    if (!f) return -1;
+    int good = fwrite(keys, 1, sizeof keys, f) == sizeof keys;
+    if (fclose(f) != 0 || !good || !MoveFileExW(temporary, binding_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(temporary);
+        return -1;
+    }
+    for (int i = 0; i < BINDING_COUNT; ++i) atomic_store(&overrides[i], keys[i]);
+    atomic_fetch_add(&binding_generation, 1);
+    return 0;
+}
+#endif
 
 void xbox_InputKeyboardState(XBOX_INPUT_STATE *out)
 {
@@ -123,9 +253,9 @@ void xbox_InputKeyboardState(XBOX_INPUT_STATE *out)
     int pos[4] = { 0, 0, 0, 0 }, neg[4] = { 0, 0, 0, 0 }, axis[4];
 
     memset(out, 0, sizeof *out);
-    for (size_t i = 0; i < xbox_key_map_count; i++) {
-        const xbox_key_row *r = &xbox_key_map[i];
-        if (!row_held(r))
+    for (int i = 0, count = active_rows(); i < count; ++i) {
+        const xbox_key_row *r = binding_row(i);
+        if (!row_held(i))
             continue;
         switch (r->kind) {
         case XBOX_KEY_BUTTON:
@@ -141,14 +271,6 @@ void xbox_InputKeyboardState(XBOX_INPUT_STATE *out)
             if (r->sign > 0) pos[r->target] = 1; else neg[r->target] = 1;
             break;
         }
-    }
-    if (amped_axes_on()) {
-        pos[XBOX_KEY_LY] |= xbox_FramebufferKeyDown('R');
-        neg[XBOX_KEY_LY] |= xbox_FramebufferKeyDown('F');
-        pos[XBOX_KEY_RX] |= xbox_FramebufferKeyDown('L');
-        neg[XBOX_KEY_RX] |= xbox_FramebufferKeyDown('J');
-        pos[XBOX_KEY_RY] |= xbox_FramebufferKeyDown('I');
-        neg[XBOX_KEY_RY] |= xbox_FramebufferKeyDown('K');
     }
     for (int a = 0; a < 4; a++)
         axis[a] = (pos[a] - neg[a]) * 32767;

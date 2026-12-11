@@ -1,4 +1,4 @@
-AMPEDUP! 0.9.6 - WINDOWS
+AMPEDUP! 1.0 - WINDOWS
 
 Options > Graphics includes up to 6x resolution, NVIDIA DLAA, DLSS Performance,
 FSR Performance, motion blur and rider-focused depth of field. Native rendering
@@ -13,15 +13,23 @@ The reference image has SHA-256
 1DCAF6F4C5385B90987A0DB33CBC34ED408982995DFE3A5B68DCFAD70CA91CB0.
 
 1. Open Setup-AMPEDUP.exe. Select your matching ISO and installation folder,
-   choose whether to create a desktop shortcut, and press Install. The folder
+   choose whether to create desktop shortcuts for direct play and settings, and press Install. The folder
    must not already exist; Browse chooses a parent and appends 'AMPEDUP'.
    For now, use short ASCII-only image and installation paths without commas.
    The public setup builds the game from your disc, which takes several minutes.
    The online setup needs internet access to download the build tools. The
    all-in-one setup can run offline.
-2. Start AMPEDUP! from the desktop shortcut or installed AMPEDUP!.exe.
+2. Play AMPEDUP! starts the game directly. AMPEDUP! Settings opens the launcher.
+   Open Graphics, adjust the Display and Quality tabs, and select Save. Your
+   next launch uses those choices. Cancel discards edits made in the dialog.
+   Choose Create TV play and settings shortcuts there to add both shortcuts later.
 3. Choose Game language and press Play. The launcher remembers your selection.
    In RecompLauncher, choose Game language in the AMPEDUP! settings.
+
+From the main menu, open F1 (or View + Menu) > Performance > Run Snow Summit
+check for a repeatable 30-second test. Copy report shares its results via the
+clipboard. Record a live run measures ordinary riding. Press F8 to mark a hitch
+and return to Performance after 30 seconds to see the result.
 
 F1 or Xbox View/Back + Menu/Start opens the graphics settings. The default
 profile uses 16:9, 4x internal resolution, 16x anisotropic filtering, CRT
@@ -44,10 +52,11 @@ Saves, settings and logs are in the installed folder's profile subfolder.
 For standalone updates, use the launcher's Updates button to open the latest
 release and download Update-AMPEDUP.exe. Select your existing installation
 folder and press Update. A healthy installation does not need the ISO again.
-The updater verifies the retained disc files, builds the new release locally,
-and keeps saves, settings, custom music and unknown user files in place. Build
-tools may be downloaded the first time and are cached for later updates.
-Close the game before updating and allow several minutes for compilation.
+Close the game before updating. Launcher, documentation and release media
+updates reuse your verified game build. Changes to the game itself and the
+first upgrade from 0.9.6 require a local rebuild, which can take several
+minutes. Build tools are cached for later updates. Your saves, settings and
+custom music stay in place in both cases.
 If an update is interrupted, start the launcher or run the updater again to
 recover. Changed program files are backed up in a .ampedup-update-*
 folder; keep it if recovery reports a problem. RecompLauncher installations

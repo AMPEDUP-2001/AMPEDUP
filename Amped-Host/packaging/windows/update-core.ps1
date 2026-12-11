@@ -13,6 +13,35 @@ function Get-UpdateHash([string]$Path) {
     return $null
 }
 
+# The disc builder emits these together. hud-patches.json replaces a template
+# of the same name in the payload and must travel with the generated menus.
+function Get-NativeBuildPaths {
+    'Amped-Host/bin/amped_recomp.exe', 'Amped-Host/bin/snow-summit-visible.ahd',
+    'overrides/standard/Menus.res', 'overrides/wide/Menus.res', 'overrides/Shell.res', 'hud-patches.json'
+}
+
+function Get-NativeBuildReceipt([string]$Root, [string]$BuildId) {
+    if ($BuildId -notmatch '^[a-f0-9]{64}$') { throw 'Invalid native build identity.' }
+    $files = foreach ($relative in Get-NativeBuildPaths) {
+        $digest = Get-UpdateHash (Assert-UpdatePath $Root $relative)
+        if (-not $digest) { throw "Missing native build output: $relative" }
+        @{path = $relative; sha256 = $digest}
+    }
+    return @{ id = $BuildId; files = @($files) }
+}
+
+function Test-NativeBuildReceipt([string]$Root, $Receipt, [string]$BuildId) {
+    if (-not $Receipt -or $Receipt.id -ne $BuildId) { return $false }
+    $paths = @(Get-NativeBuildPaths)
+    if (@($Receipt.files).Count -ne $paths.Count) { return $false }
+    foreach ($relative in $paths) {
+        $matchesForPath = @($Receipt.files | Where-Object path -eq $relative)
+        if ($matchesForPath.Count -ne 1 -or $matchesForPath[0].sha256 -notmatch '^[a-f0-9]{64}$' -or
+            (Get-UpdateHash (Assert-UpdatePath $Root $relative)) -ne $matchesForPath[0].sha256) { return $false }
+    }
+    return $true
+}
+
 function Assert-UpdatePath([string]$Root, [string]$Relative) {
     if (-not $Relative -or [IO.Path]::IsPathRooted($Relative) -or $Relative -match '[:*?"<>|\x00-\x1f]') {
         throw "Invalid update path: $Relative"

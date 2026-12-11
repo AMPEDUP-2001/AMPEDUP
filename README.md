@@ -1,14 +1,16 @@
 <p align="center"><img src="docs/ampedup.png" width="112" alt="AMPEDUP! mountain and snowboard emblem"></p>
 
-# AMPEDUP! 0.9.6
+# AMPEDUP! 1.0
 
 An unofficial static recompilation of the original Xbox version of *Amped: Freestyle Snowboarding* for Windows x64. It runs the original courses, physics, music and menus using data from your own disc, with optional **21:9 ultrawide gameplay**.
 
 <a href="https://recomplauncher.com/game/ampedup"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-[Download for Windows](https://github.com/AMPEDUP-2001/AMPEDUP/releases/latest) · [Updating](#update-an-existing-installation) · [Direct launch](#start-directly-from-a-desktop-shortcut) · [System requirements](#system-requirements) · [Build from source](docs/building.md) · [Release notes](docs/release-0.9.6.md) · [HD comparison gallery](docs/screenshots/hd-pack/README.md) · [Credits](#credits)
+[Download for Windows](https://github.com/AMPEDUP-2001/AMPEDUP/releases/latest) · [Updating](#update-an-existing-installation) · [Direct launch](#start-directly-from-a-desktop-shortcut) · [System requirements](#system-requirements) · [Build from source](docs/building.md) · [Release notes](docs/release-1.0.md) · [HD comparison gallery](docs/screenshots/hd-pack/README.md) · [Credits](#credits)
 
-**New in 0.9.6** — Snow kicked up by the board keeps its original size at higher render resolutions. The Snow Summit replay compares the original 1× settings on the left with 6×, DLAA, 16× filtering, the HD pack, Medium motion blur and 10% depth of field on the right. [Watch the full replay](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.9.6/Snow-Summit-Original-vs-6x-DLAA.mp4) · [Screenshot gallery and release notes](docs/release-0.9.6.md).
+**New in 1.0** — Set your own keyboard controls, change graphics before launch, and start directly from a TV shortcut. A built-in Snow Summit performance check lets you share frame pacing from your own PC. [1.0 notes and screenshots](docs/release-1.0.md).
+
+[Watch the original and enhanced Snow Summit replay comparison](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.9.6/Snow-Summit-Original-vs-6x-DLAA.mp4).
 
 [![Snow Summit, original and enhanced](docs/screenshots/0.9.6/snow-summit-mid-course.jpg)](docs/release-0.9.6.md)
 
@@ -30,10 +32,10 @@ These are in-game captures at 4× internal resolution. Original is on the left a
 
 ## Play on Windows
 
-Choose a Windows installer from the [0.9.6 release](https://github.com/AMPEDUP-2001/AMPEDUP/releases/tag/v0.9.6).
+Choose a Windows installer from the [1.0 release](https://github.com/AMPEDUP-2001/AMPEDUP/releases/tag/v1.0).
 
-- **Online** downloads the build tools during setup. [Setup-AMPEDUP-0.9.6-Online.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.9.6/Setup-AMPEDUP-0.9.6-Online.exe)
-- **All-in-one** includes the build tools and installs offline. [Setup-AMPEDUP-0.9.6.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.9.6/Setup-AMPEDUP-0.9.6.exe)
+- **Online** downloads the build tools during setup. [Setup-AMPEDUP-1.0-Online.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v1.0/Setup-AMPEDUP-1.0-Online.exe)
+- **All-in-one** includes the build tools and installs offline. [Setup-AMPEDUP-1.0.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v1.0/Setup-AMPEDUP-1.0.exe)
 
 1. Open the installer you downloaded.
 2. Choose your matching XISO, a new installation folder, and whether to create a desktop shortcut.
@@ -46,25 +48,33 @@ For RecompLauncher, use the Windows x64 ZIP and select the reference XISO or the
 
 ## Update an existing installation
 
-**Standalone installation:** download [Update-AMPEDUP-0.9.6.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.9.6/Update-AMPEDUP-0.9.6.exe), close the game, and select your existing folder containing `AMPEDUP!.exe`. Healthy supported installations do not need the ISO again. The updater verifies the retained disc files, compiles the new release and preserves saves, settings, custom music and unknown user files. It keeps rollback copies of changed program files and can recover an interrupted update.
+**Standalone installation:** close the game and select your existing installation in [Update-AMPEDUP-1.0.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v1.0/Update-AMPEDUP-1.0.exe). The updater verifies the retained disc files, preserves your profile and keeps rollback copies of changed program files.
 
-The first update may download build tools; matching tool archives are cached for later updates. Updating still takes several minutes for local compilation. The standalone launcher's **Updates** button opens the latest release page; it does not install updates in the background. [Updater and recovery details](docs/STANDALONE-UPDATER.md).
+Updating from 0.9.6 rebuilds locally. Later changes limited to the launcher, docs or release media reuse the verified game build. The standalone launcher's **Updates** button opens the latest release page. [Updater and recovery details](docs/STANDALONE-UPDATER.md).
 
-**RecompLauncher installation:** use RecompLauncher's Update action instead. Version 0.9.6 has a new preparation revision, so run Easy Setup with your supported ISO or extracted folder when requested. Your `profile/` remains outside the rebuilt runtime. Discover can take time to show a new GitHub release. The standalone updater deliberately refuses managed installations.
+**RecompLauncher installation:** use Update, then run Easy Setup with your supported ISO or extracted folder when prompted. Version 1.0 builds a new runtime and keeps your existing profile. Discover can take time to show a new GitHub release.
 
 ## Start directly from a desktop shortcut
 
-Finish installation or RecompLauncher Easy Setup first. Choose your game language once in the launcher or RecompLauncher settings.
+In the installer, select **Create desktop shortcuts for direct play and settings**. **Play AMPEDUP!** starts the game directly. **AMPEDUP! Settings** opens the launcher. For an existing installation, open the launcher and choose **Create TV play and settings shortcuts**. Both shortcuts use your existing profile.
 
-To open the game without the extra AMPEDUP! launcher window:
+To change graphics before starting the game, open **AMPEDUP! Settings → Graphics…**. Choose your display and quality options, then select **Save**. The next launch, including the TV shortcut, uses the same profile as **Options → Graphics** in the game.
 
-1. Right-click your AMPEDUP! desktop shortcut and open **Properties**. If you need a shortcut, create one for the installed `AMPEDUP!.exe` first.
-2. In **Target**, add a space and `--play` after the closing quotation mark. For example, `"C:\Games\AMPEDUP!\AMPEDUP!.exe" --play`.
-3. Keep **Start in** set to the folder containing `AMPEDUP!.exe`, then select **OK**.
+Version 0.9.6 also supports direct play. Open the Properties of a shortcut to the installed AMPEDUP!.exe and add a space and --play after the closing quote in **Target**. RecompLauncher launches a prepared game directly.
 
-Double-clicking that shortcut now opens the game directly. It still uses your saved language, graphics settings, saves and the normal input and menu fixes.
+## Built-in performance check
 
-**Installed through RecompLauncher?** Open the game's installation folder from RecompLauncher and create a Windows shortcut for the `AMPEDUP!.exe` beside `recomplauncher.json`. Add `--play` to that shortcut's Target in the same way. You can then start the prepared game from the desktop. Launching from inside RecompLauncher already passes this option automatically.
+From the main menu, open settings with **F1** or **View + Menu**, switch to **Performance**, and choose **Run Snow Summit check**. Replay Theater loads **Air Addict** from your disc. The check allows three seconds of warm-up, then samples 30 seconds with your current graphics settings. The results open automatically. Choose **Copy report** to share them.
+
+For a slowdown during ordinary play, choose **Record a live run** before or during a run. Press **F8** when you feel a hitch. After 30 seconds, reopen **Performance** to see its time and the longest nearby frame interval. Opening settings, leaving the run, changing the output size, or switching away during a sample interrupts the check.
+
+The report measures the time between successful Vulkan presents of new game frames. It includes the GPU, output size, graphics settings, refresh rate, frame cap, median, 95th and 99th percentiles, maximum, and long-frame counts. Physical display timing can differ.
+
+## Keyboard controls
+
+Open **Options → Controller** (the original game's Controls screen), then use **Y** or its displayed keyboard binding (**Ctrl** by default) for **Keyboard bindings**. You can also press **F1** and open the **Controls** tab. Select an Xbox control with Enter or A, then press the new keyboard key. Esc cancels, and the editor identifies keys that are already assigned. **Restore default keyboard bindings** asks for a second selection.
+
+Bindings apply immediately and are saved in profile/keyboard-v1.cfg. Both original controller layouts remain available. When using the keyboard, native menu prompts show the current keys. The editor keeps its own arrow keys, Enter and Esc so you can always navigate back in and change a binding.
 
 ## System requirements
 

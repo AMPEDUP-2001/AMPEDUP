@@ -49,6 +49,7 @@ def fixture(name, mode='success', version='0.9.0.0'):
                                        'profile/custom-music/Genre/song.wav', 'my-user-notes.txt', 'Amped-Host/run-game/default.xbe')}
     (bundle / 'source.zip').write_bytes(b'tiny builder fixture, not a real source package')
     (bundle / 'source-revision.txt').write_text('test fixture')
+    (bundle / 'native-build-id.txt').write_text(hashlib.sha256(b'fixture native inputs').hexdigest())
     (bundle / 'download-build-tools.flag').touch()
     (root / '.ampedup-update-cache/tool-archives/fixture.zip').write_bytes(b'verified tool')
     (bundle / 'build-tool-archives.json').write_text(json.dumps([
@@ -64,6 +65,13 @@ $ErrorActionPreference='Stop'
         builder += "throw 'intentional fixture compilation failure'\n"
     else:
         builder += "[IO.File]::WriteAllBytes($Executable,[byte[]]@(77,90,1,2,3))\n"
+        builder += """foreach ($name in @('Amped-Host/bin/snow-summit-visible.ahd','overrides/standard/Menus.res',
+            'overrides/wide/Menus.res','overrides/Shell.res','hud-patches.json')) {
+    $file = Join-Path $Destination $name
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $file))
+    [IO.File]::WriteAllText($file,'generated fixture')
+}
+"""
     (bundle / 'build-from-disc.ps1').write_text(builder)
     if mode == 'protected-payload':
         (bundle / 'payload/profile').mkdir()
@@ -102,9 +110,13 @@ rerun = run(success, True)
 assert b'Already up to date' in rerun.stdout
 passed.append('Repeated updater run skips compilation when recipe/program hashes match')
 (root / 'launch.ps1').write_text('corrupted program')
-run(success, True)
+assert b'Skipping compilation' in run(success, True).stdout
 assert (root / 'launch.ps1').read_text() == 'new program'
 passed.append('Changed owned program file is repaired on rerun')
+(root / 'overrides/wide/Menus.res').unlink()
+assert b'Building this release' in run(success, True).stdout
+assert (root / 'overrides/wide/Menus.res').read_text() == 'generated fixture'
+passed.append('Missing generated menu forces rebuild even for the same release')
 
 for mode in ('build-failure', 'protected-payload'):
     case = fixture(mode, mode)

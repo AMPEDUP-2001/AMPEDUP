@@ -64,7 +64,7 @@ $form.Controls.Add($destination)
 $browseDestination = Button 'Browse...' 560 196 110
 $browseDestination.Name = 'BrowseInstall'; $form.Controls.Add($browseDestination)
 $shortcut = New-Object Windows.Forms.CheckBox
-$shortcut.Name = 'DesktopShortcut'; $shortcut.Text = 'Create a desktop shortcut'
+$shortcut.Name = 'DesktopShortcut'; $shortcut.Text = 'Create desktop shortcuts for direct play and settings'
 $shortcut.Checked = $true; $shortcut.Location = New-Object Drawing.Point(28, 248); $shortcut.Size = New-Object Drawing.Size(450, 28)
 $form.Controls.Add($shortcut)
 $note = Label 'Setup uses your own game image. Your image is not changed.' 28 291 640 28
@@ -132,13 +132,8 @@ $timer.Add_Tick({
     if ($shortcut.Checked) {
         try {
             $desktop = if ($script:selfTest) { $SelfTestDesktop } else { [Environment]::GetFolderPath('DesktopDirectory') }
-            $link = Join-Path $desktop 'AMPEDUP!.lnk'
-            if (Test-Path -LiteralPath $link) { $link = Join-Path $desktop ('AMPEDUP! ' + [Guid]::NewGuid().ToString('N').Substring(0,8) + '.lnk') }
-            $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
-            $sc.TargetPath = Join-Path $script:installPath 'AMPEDUP!.exe'
-            $sc.WorkingDirectory = $script:installPath
-            $sc.IconLocation = (Join-Path $script:installPath 'ampedup.ico') + ',0'
-            $sc.Save()
+            . (Join-Path $script:installPath 'tools/play-shortcuts.ps1')
+            New-AmpedDesktopShortcuts -InstallRoot $script:installPath -Desktop $desktop
         } catch {
             $status.Text = 'Installed, but the desktop shortcut could not be created. Start AMPEDUP!.exe in the installation folder.'
             if ($script:selfTest) { $script:selfTestFailed = $true }

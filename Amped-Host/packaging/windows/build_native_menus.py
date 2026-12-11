@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent
 HOST = ROOT.parents[1]
 sys.path[:0] = [str(HOST / "packaging/windows"), str(HOST / "research/vrtdrive")]
 from gbf_known_prefix import known_prefix
-from make_menu_entries import directory, directory_edits, menu_edits, patched
+from make_menu_entries import Reader, Prototype, ab, op, integer, instruction, directory, directory_edits, menu_edits, patched
 
 END = b"\x01\x00\x00\xff"
 SECTION = b"\x00\x00\x00\xff"
@@ -206,6 +206,56 @@ def localized_strings(data, locale):
             + payload)
 
 
+def benchmark_menu_tick(tick):
+    # Only the main menu can start this route. The retail Replay Theater
+    # enumerates the player's disc, validates and loads the original replay.
+    def if_true(test, body):
+        return [*test, ab('CJMP', 0, 131071 + len(body)), *body]
+
+    def command(n):
+        return [tick.global_(1, 'LaunchXboxDemos'), integer(2, n), op('CALL', 1, 1, 1), op('TESTF', 1, 1)]
+
+    def active(name):
+        return [tick.global_(1, 'Menus'), op('GETTABLE', 1, 1, tick.key(name)),
+                tick.global_(2, 'activeMenu'), op('TESTNE', 1, 0, 2)]
+
+    flag = tick.const('AmpedPerfRouting')
+    start = [integer(1, 1), ab('SETGLOBAL', 1, flag), tick.global_(1, 'ForwardToMenu'),
+             tick.load(2, 'MainMenu'), tick.load(3, 'ReplayTheaterMenu'),
+             tick.load(4, 'SwapToReplayTheaterMenuAll'), op('CALL', 1, 3, 0)]
+    disc = [tick.global_(1, 'SetActiveMemoryUnit'), integer(2, -2), op('CALL', 1, 1, 0),
+            tick.global_(1, 'UpdateReplayListbox'), op('CALL', 1, 0, 0),
+            tick.global_(1, 'SetActiveControl'), tick.load(2,'listbox'), tick.load(3,''), op('CALL',1,2,0)]
+    play = [op('LOADNIL', 1, 1), ab('SETGLOBAL', 1, flag),
+            tick.global_(1,'ReplayTheaterPerformActionOnReplay'), op('CALL',1,0,0)]
+    advance = [tick.global_(1,'activeMenu'), op('GETTABLE',1,1,tick.key('curControl')),
+               op('GETTABLE',1,1,tick.key('model')), op('SELF',1,1,tick.key('ListMoveSelDown')),
+               op('CALL',1,1,0)]
+    # The seven results are Level, Name, model, StartPos, ReplayName,
+    # ReplayFileName and its display name. Check identity before activating.
+    choose = [tick.global_(8,'GetDataFromReplay'), op('MOVE',9,6), op('CALL',8,1,7),
+              tick.global_(1,'LaunchXboxDemos'), integer(2,19), op('MOVE',3,12),
+              op('MOVE',4,13), op('MOVE',5,14), op('CALL',1,4,1), op('TESTF',1,1),
+              ab('CJMP',0,131071+len(play)+1), *play,
+              ab('JMP',0,131071+len(advance)), *advance]
+    watch = [tick.global_(1,'activeMenu'), op('GETTABLE',1,1,tick.key('Combobox')),
+             op('GETTABLE',1,1,tick.key('ActionCombobox')), op('GETTABLE',2,1,tick.key('CurSel')),
+             op('GETTABLE',1,1,tick.key('ItemValue')), op('GETTABLE',1,1,2),
+             op('TESTNE',1,0,tick.key('WatchReplay'))]
+    scan = [tick.global_(6,'GetNodeInfo'), tick.load(7,'listbox'), op('CALL',6,1,1),
+            tick.global_(1,'GetNumItemsInListbox'), op('MOVE',2,6), op('CALL',1,1,1)]
+    scan += if_true([op('TESTLE',1,0,tick.key(0.0))], if_true(watch,choose))
+    scan = if_true([tick.global_(1,'GetActiveMemoryUnit'), op('CALL',1,0,1),
+                    op('TESTNE',1,0,tick.key(-2.0))],scan)
+    model = tick.menu_model('ReplayTheaterMenu','listbox')
+    route = if_true([*model,op('TESTF',1,1)], if_true(command(17),disc)+if_true(command(18),scan))
+    cleanup = [tick.global_(1,'LaunchXboxDemos'), integer(2,20), op('CALL',1,1,1),
+               op('TESTT',1,1), ab('CJMP',0,131073), op('LOADNIL',1,1), ab('SETGLOBAL',1,flag)]
+    return (if_true(active('MainMenu'),if_true(command(16),start)),
+            if_true([tick.global_(1,'AmpedPerfRouting'),op('TESTF',1,1)],
+                    cleanup + if_true(active('ReplayTheaterMenu'),route)))
+
+
 def build_strings(source_path):
     source = source_path.read_bytes()
     if hashlib.sha256(source).hexdigest() != "ecc9eb45e13a943d9157ff4665b82069fc83198f6d72a866f9b2f8dd1ff9f10a":
@@ -221,6 +271,48 @@ def build_strings(source_path):
             deltas[name] = len(result) - size
     if len(changes) != 6:
         raise ValueError("Expected the six original language tables")
+    # Refresh the visible native text node when the active device or bindings
+    # change, even if the player is still on the same screen. The Lua VM
+    # owns the original localized string and runs this on its own menu tick.
+    offset, size = entries['gui.blua']
+    gui = source[offset:offset+size]
+    functions = Reader(gui).parse()
+    root = functions[0]
+    matches = [i for i, word in enumerate(root['code']) if instruction(word)[0] == 'SETGLOBAL'
+               and root['constants'][instruction(word)[4]] == 'UpdateActiveMenu']
+    index, = matches
+    closure = instruction(root['code'][index-1])
+    if closure[0] != 'CLOSURE':
+        raise ValueError('UpdateActiveMenu closure missing')
+    updates = []
+    tick = Prototype(functions[root['children'][closure[4]]], updates)
+    if tick.fn['meta'][1] != 1:
+        raise ValueError('Unexpected UpdateActiveMenu parameters')
+    refresh = [tick.global_(3, 'LaunchXboxDemos'), integer(4, 14), op('MOVE', 5, 1),
+               op('CALL', 3, 2, 1), tick.global_(1, 'SetGuiSceneTextNode'),
+               tick.load(2, 'Abutton_text'), op('CALL', 1, 2, 0)]
+    # ControllerMenu caches its action descriptions in the native listbox.
+    # Rebuild that list only while it is active and the bindings/device changed.
+    rebuild = [tick.global_(2, 'GetNodeInfo'), tick.load(3, 'listbox'), op('CALL', 2, 1, 1),
+               tick.global_(1, 'SetupConfigListbox'), op('CALL', 1, 1, 0),
+               tick.global_(1, 'UpdateButtonAniForCurrentSelection'), op('CALL', 1, 0, 0)]
+    refresh += [tick.global_(1, 'Menus'), op('GETTABLE', 1, 1, tick.key('ControllerMenu')),
+                tick.global_(2, 'activeMenu'), op('TESTNE', 1, 0, 2),
+                ab('CJMP', 0, 131071 + len(rebuild)), *rebuild]
+    bench_start, bench_route = benchmark_menu_tick(tick)
+    refresh += bench_start
+    check = [tick.global_(2, 'LaunchXboxDemos'), integer(3, 15), op('CALL', 2, 1, 1),
+             op('TESTF', 2, 2), ab('CJMP', 0, 131071 + len(refresh)), *refresh]
+    tick.insert(0, [tick.global_(1, 'AmpedRawFooter'), op('TESTF', 1, 1),
+                    ab('CJMP', 0, 131071 + len(check)), *check, *bench_route])
+    tick.finish()
+    rebuilt = patched(gui, sorted(updates))
+    check_chunk = Reader(rebuilt)
+    check_chunk.parse()
+    if check_chunk.pos != len(rebuilt):
+        raise ValueError('Invalid menu tick size')
+    changes.append((offset, size, rebuilt))
+    deltas['gui.blua'] = len(rebuilt) - size
     result = patched(source, sorted(changes + directory_edits(source, entries, deltas)))
     verified = {name: size for name, _, size in directory(result)}
     if verified != {name: size + deltas.get(name, 0) for name, (_, size) in entries.items()}:

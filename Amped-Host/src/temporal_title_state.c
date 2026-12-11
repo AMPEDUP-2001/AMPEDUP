@@ -16,6 +16,14 @@ static int title_read(uint32_t address, void *out, size_t size)
     return ReadProcessMemory(GetCurrentProcess(), (void *)((uintptr_t)g_xbox_mem_offset + address), out, size, &copied)
         && copied == size;
 }
+int amped_perf_scene(char *label, unsigned capacity)
+{
+    uint32_t manager, name;
+    if (capacity < 2 || !title_read(0x19e8b0,&manager,4) || manager > UINT32_MAX-0x38 ||
+        !title_read(manager+0x38,&name,4) || !title_read(name,label,capacity-1)) return 0;
+    label[capacity-1]=0;
+    return 1;
+}
 static int title_gameplay(uint32_t frame, uint64_t *epoch)
 {
     static uint32_t previous = UINT32_MAX, last_camera;

@@ -9,13 +9,16 @@ game executable, or the large compiler archives.
 2. Download the updater from the desired official GitHub release. The standalone
    launcher's **Updates** button opens the latest release page.
 3. Run it, select the existing folder containing `AMPEDUP!.exe`, and choose **Update**.
-4. Wait for verification and local compilation, then start the game normally.
+4. Wait for the updater to finish, then start the game normally.
 
-The first update may download build tools. Later updates reuse matching archives
-from `.ampedup-update-cache/tool-archives`, after SHA-256 verification. Updating
-still compiles locally; it does not promise a tiny binary patch or instant update.
-Changing tool versions downloads only missing or changed tools. Cache contents
-are disposable when the updater is closed, at the cost of downloading them again.
+If only the launcher, documentation or release media changed, the updater
+verifies and reuses the game executable, HD pack, menus and HUD manifest.
+This path works with an empty tool cache. A change to native source, build
+tools or disc inputs triggers a local rebuild. An installation from 0.9.6
+also rebuilds once to establish a record of its native inputs and outputs.
+Later updates check that record and rebuild if a generated file is missing or
+changed. A rebuild may download tools. Matching archives in
+`.ampedup-update-cache/tool-archives` are reused after SHA-256 verification.
 
 The updater verifies all original files in `Amped-Host/run-game` against the
 release's disc manifest. It uses the retained `default.xbe` and never requires the

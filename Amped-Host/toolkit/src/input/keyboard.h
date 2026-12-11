@@ -59,6 +59,23 @@ void xbox_InputKeyboardState(XBOX_INPUT_STATE *out);
  * filled by xbox_InputKeyboardState(). */
 int  xbox_InputKeyboardPoll(XBOX_INPUT_STATE *out);
 
+/* Shared by the Windows title's controls editor and native prompt formatter. */
+/* Indices in keyboard-v1.cfg. Keep this order for existing profiles. */
+enum amped_binding_id {
+    AK_UP, AK_DOWN, AK_LEFT, AK_RIGHT, AK_START, AK_BACK, AK_A, AK_B, AK_X, AK_Y,
+    AK_WHITE, AK_BLACK, AK_RT, AK_LT, AK_LX_NEG, AK_LX_POS, AK_LY_POS, AK_LY_NEG,
+    AK_RX_NEG, AK_RX_POS, AK_RY_POS, AK_RY_NEG, AK_LCLICK, AK_RCLICK, AK_COUNT
+};
+int amped_binding_count(void);
+unsigned amped_binding_generation(void);
+const char *amped_binding_primary(int row);
+const char *amped_binding_action(int row);
+const char *amped_binding_name(int row);
+#ifdef _WIN32
+void amped_bindings_load(void);
+int amped_binding_save(int row, int vk);
+#endif
+
 /* The map, row by row (tests and the README). */
 enum { XBOX_KEY_BUTTON, XBOX_KEY_ANALOG, XBOX_KEY_AXIS };
 enum { XBOX_KEY_LX, XBOX_KEY_LY, XBOX_KEY_RX, XBOX_KEY_RY };
