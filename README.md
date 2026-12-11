@@ -1,14 +1,16 @@
 <p align="center"><img src="docs/ampedup.png" width="112" alt="AMPEDUP! mountain and snowboard emblem"></p>
 
-# AMPEDUP! 0.9.5
+# AMPEDUP! 0.9.6
 
 An unofficial static recompilation of the original Xbox version of *Amped: Freestyle Snowboarding* for Windows x64. It runs the original courses, physics, music and menus using data from your own disc, with optional **21:9 ultrawide gameplay**.
 
 <a href="https://recomplauncher.com/game/ampedup"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-[Download for Windows](https://github.com/AMPEDUP-2001/AMPEDUP/releases/latest) · [Updating](#update-an-existing-installation) · [Direct launch](#start-directly-from-a-desktop-shortcut) · [System requirements](#system-requirements) · [Build from source](docs/building.md) · [Release notes](docs/release-0.9.5.md) · [HD comparison gallery](docs/screenshots/hd-pack/README.md) · [Credits](#credits)
+[Download for Windows](https://github.com/AMPEDUP-2001/AMPEDUP/releases/latest) · [Updating](#update-an-existing-installation) · [Direct launch](#start-directly-from-a-desktop-shortcut) · [System requirements](#system-requirements) · [Build from source](docs/building.md) · [Release notes](docs/release-0.9.6.md) · [HD comparison gallery](docs/screenshots/hd-pack/README.md) · [Credits](#credits)
 
-**New in 0.9.5** — The Graphics menu adds 5× and 6× resolution, NVIDIA DLAA, DLSS Performance, FSR Performance, per-pixel motion blur and rider-focused depth of field. Native rendering remains the default. [Release notes and Snow Summit test results](docs/release-0.9.5.md).
+**New in 0.9.6** — Snow kicked up by the board keeps its original size at higher render resolutions. The Snow Summit replay compares the original 1× settings on the left with 6×, DLAA, 16× filtering, the HD pack, Medium motion blur and 10% depth of field on the right. [Watch the full replay](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.9.6/Snow-Summit-Original-vs-6x-DLAA.mp4) · [Screenshot gallery and release notes](docs/release-0.9.6.md).
+
+[![Snow Summit, original and enhanced](docs/screenshots/0.9.6/snow-summit-mid-course.jpg)](docs/release-0.9.6.md)
 
 **On a slower PC?** Open **Options → Graphics → Potato Mode**, switch it on and confirm the restart. If you already use Potato Mode, updating applies the CPU improvements to your current preset. You can turn it off to restore your graphics settings.
 
@@ -28,10 +30,10 @@ These are in-game captures at 4× internal resolution. Original is on the left a
 
 ## Play on Windows
 
-Choose a Windows installer from the [0.9.5 release](https://github.com/AMPEDUP-2001/AMPEDUP/releases/tag/v0.9.5).
+Choose a Windows installer from the [0.9.6 release](https://github.com/AMPEDUP-2001/AMPEDUP/releases/tag/v0.9.6).
 
-- **Online** downloads the build tools during setup. [Setup-AMPEDUP-0.9.5-Online.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.9.5/Setup-AMPEDUP-0.9.5-Online.exe)
-- **All-in-one** includes the build tools and installs offline. [Setup-AMPEDUP-0.9.5.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.9.5/Setup-AMPEDUP-0.9.5.exe)
+- **Online** downloads the build tools during setup. [Setup-AMPEDUP-0.9.6-Online.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.9.6/Setup-AMPEDUP-0.9.6-Online.exe)
+- **All-in-one** includes the build tools and installs offline. [Setup-AMPEDUP-0.9.6.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.9.6/Setup-AMPEDUP-0.9.6.exe)
 
 1. Open the installer you downloaded.
 2. Choose your matching XISO, a new installation folder, and whether to create a desktop shortcut.
@@ -44,11 +46,11 @@ For RecompLauncher, use the Windows x64 ZIP and select the reference XISO or the
 
 ## Update an existing installation
 
-**Standalone installation:** download [Update-AMPEDUP-0.9.5.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.9.5/Update-AMPEDUP-0.9.5.exe), close the game, and select your existing folder containing `AMPEDUP!.exe`. Healthy supported installations do not need the ISO again. The updater verifies the retained disc files, compiles the new release and preserves saves, settings, custom music and unknown user files. It keeps rollback copies of changed program files and can recover an interrupted update.
+**Standalone installation:** download [Update-AMPEDUP-0.9.6.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.9.6/Update-AMPEDUP-0.9.6.exe), close the game, and select your existing folder containing `AMPEDUP!.exe`. Healthy supported installations do not need the ISO again. The updater verifies the retained disc files, compiles the new release and preserves saves, settings, custom music and unknown user files. It keeps rollback copies of changed program files and can recover an interrupted update.
 
 The first update may download build tools; matching tool archives are cached for later updates. Updating still takes several minutes for local compilation. The standalone launcher's **Updates** button opens the latest release page; it does not install updates in the background. [Updater and recovery details](docs/STANDALONE-UPDATER.md).
 
-**RecompLauncher installation:** use RecompLauncher's Update action instead. Version 0.9.5 has a new preparation revision, so run Easy Setup with your supported ISO or extracted folder when requested. Your `profile/` remains outside the rebuilt runtime. Discover can take time to show a new GitHub release. The standalone updater deliberately refuses managed installations.
+**RecompLauncher installation:** use RecompLauncher's Update action instead. Version 0.9.6 has a new preparation revision, so run Easy Setup with your supported ISO or extracted folder when requested. Your `profile/` remains outside the rebuilt runtime. Discover can take time to show a new GitHub release. The standalone updater deliberately refuses managed installations.
 
 ## Start directly from a desktop shortcut
 

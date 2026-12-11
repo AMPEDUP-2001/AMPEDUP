@@ -1,4 +1,4 @@
-AMPEDUP! 0.9.5 - WINDOWS
+AMPEDUP! 0.9.6 - WINDOWS
 
 Options > Graphics includes up to 6x resolution, NVIDIA DLAA, DLSS Performance,
 FSR Performance, motion blur and rider-focused depth of field. Native rendering

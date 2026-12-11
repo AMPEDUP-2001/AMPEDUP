@@ -52,7 +52,7 @@ $release = @{
     GraphicsRuntime = 'C:/AmpedGraphics/runtime'
     GraphicsSdkRoot = 'C:/AmpedGraphics/sdk'
     VCRedist = 'C:/AmpedGraphics/Microsoft.VC143.CRT'
-    ReleaseVersion = '0.9.5.0'
+    ReleaseVersion = '0.9.6.0'
 }
 ./Amped-Host/packaging/windows/build-package.ps1 -PackageName AMPEDUP-Online @release -Online
 ./Amped-Host/packaging/windows/build-package.ps1 -PackageName AMPEDUP-Offline @release -ToolArchives C:/AmpedToolArchives
@@ -75,7 +75,7 @@ Local `-PreviewSource` packages are for QA only and must not be published.
 ## Package for RecompLauncher
 
 ```powershell
-./Amped-Host/packaging/windows/build-package.ps1 -PackageName AMPEDUP-0.9.5-RecompLauncher @release -RecompLauncher
+./Amped-Host/packaging/windows/build-package.ps1 -PackageName AMPEDUP-0.9.6-RecompLauncher @release -RecompLauncher
 ```
 
 This produces a Windows x64 ZIP with `recomplauncher.json` beside

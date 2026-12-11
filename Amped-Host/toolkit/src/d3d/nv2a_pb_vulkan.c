@@ -7852,7 +7852,10 @@ static void vk_on_draw(const struct nv2a_pb_draw *d)
                       shadow_mask, v->shadow_depth_func, (unsigned long long)s_presents);
     }
     if (powder) {
-        /* xemu uses the authored programmable point size in host pixels. */
+        /* Board spray is authored in guest pixels. Use the actual scene viewport
+         * height, including temporal downsampling, to convert to raster pixels. */
+        unsigned divisor = temporal_world_divisor(rt, rt->dt);
+        vc.c[11] = (float)(rt->hh / divisor) / (float)rt->h; /* spare fog_param.w */
         vc.c[6] = C->props.limits.pointSizeRange[1];
         vc.c[7] = amped_hd_pack_loaded() ? 1.0f : 0.0f; /* vp_off.w is otherwise zero. */
         static uint64_t last = UINT64_MAX;

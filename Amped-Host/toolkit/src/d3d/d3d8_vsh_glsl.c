@@ -393,7 +393,8 @@ int d3d8_vsh_generate_glsl(const NV2AVshProgram *program, unsigned flags,
             "        fresh *= 1.0 - smoothstep(24.0, 70.0, oPts.x);\n"
             "        o_t3.x = fresh;\n"
             "        oPts.x *= 1.0 + 0.80 * fresh;\n"
-            "    }\n");
+            "    }\n"
+            "    if (vp.vp_off.z > 0.0) oPts.x = max(oPts.x, 1.0) * vp.fog_param.w;\n");
     if (flags & 256u)
         sb_append(&sb, "    gl_PointSize = vp.vp_off.z > 0.0 ? "
                        "clamp(oPts.x, 1.0, vp.vp_off.z) : 1.0;\n");

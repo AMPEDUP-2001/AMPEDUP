@@ -37,7 +37,7 @@
     ],
     "label": "Download the build tools and compile AMPEDUP! from your copy. This takes several minutes.",
     "done": [
-      "{install}/runtime/.ampedup-runtime-r15",
+      "{install}/runtime/.ampedup-runtime-r16",
       "{install}/runtime/Amped-Host/bin/amped_recomp.exe",
       "{install}/runtime/Amped-Host/bin/snow-summit-visible.ahd",
       "{install}/runtime/Amped-Host/bin/ampedup_fsr3_vk.dll",
