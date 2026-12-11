@@ -10,6 +10,8 @@ An unofficial static recompilation of the original Xbox version of *Amped: Frees
 
 **New in 1.0** — Set your own keyboard controls, change graphics before launch, and start directly from a TV shortcut. A built-in Snow Summit performance check lets you share frame pacing from your own PC. [1.0 notes and screenshots](docs/release-1.0.md).
 
+[![Keyboard remapping, the original Controller menu, pre-launch Graphics and the Snow Summit performance report](docs/screenshots/1.0/features.jpg)](https://github.com/AMPEDUP-2001/AMPEDUP/releases/tag/v1.0)
+
 [Watch the original and enhanced Snow Summit replay comparison](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v0.9.6/Snow-Summit-Original-vs-6x-DLAA.mp4).
 
 [![Snow Summit, original and enhanced](docs/screenshots/0.9.6/snow-summit-mid-course.jpg)](docs/release-0.9.6.md)
