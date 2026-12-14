@@ -37,6 +37,7 @@ struct nvk_core {
     VkQueue                          queue;
     uint32_t                         qfam;
     uint32_t                         timestamp_bits;
+    VkQueueFlags                     queue_flags;
     int                              calibrated_timestamps; /* 1: KHR, 2: EXT */
     VkSurfaceKHR                     surface;   /* VK_NULL_HANDLE headless */
     VkPhysicalDeviceProperties       props;
@@ -45,6 +46,7 @@ struct nvk_core {
     int                              portability;    /* MoltenVK */
     int                              validation;     /* layers on */
     int                              present_wait;   /* VK_KHR_present_id + _wait on, or the pair below */
+    int                              loading_hint;   /* Opt-in VK_NV_low_latency2 with KHR_present_id. */
     int                              present_wait2;  /* VK_KHR_present_id2 + _wait2 instead (Windows, BO-207) */
     int                              display_timing; /* VK_GOOGLE_display_timing on: the refresh cycle (gamescope, BO-210) */
     int                              surface_caps2;  /* VK_KHR_get_surface_capabilities2 on (BO-207) */
@@ -199,6 +201,7 @@ uint64_t nvk_image_bytes(void);
 int  nvk_image_new(struct nvk_image *im, VkFormat fmt, uint32_t w, uint32_t h,
                    uint32_t levels, VkImageUsageFlags usage, VkImageAspectFlags aspect);
 void nvk_image_free(struct nvk_image *im);
+int  nvk_image_new_volume(struct nvk_image *im, VkFormat fmt, uint32_t side);
 /* A cube image (six layers) of side x side and its cube view. */
 int  nvk_image_new_cube(struct nvk_image *im, VkFormat fmt, uint32_t side, uint32_t levels,
                         VkImageUsageFlags usage);

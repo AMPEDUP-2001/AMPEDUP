@@ -65,7 +65,10 @@ try {
         }
     }
     [IO.File]::WriteAllText((Join-Path $stage '.ampedup-ready'), "1`n")
-    [IO.File]::WriteAllText((Join-Path $stage '.ampedup-runtime-r17'), "17`n")
+    $hostDigest = (Get-FileHash -LiteralPath (Join-Path $stage 'Amped-Host/bin/amped_recomp.exe')).Hash
+    [IO.File]::WriteAllText((Join-Path $stage '.ampedup-runtime-r19'), "19`n$hostDigest`n")
+    # The profile is outside the runtime swap. Never seed or replace the pack here.
+    [void][IO.Directory]::CreateDirectory((Join-Path $root 'profile/mods'))
 
     if ([IO.Directory]::Exists($runtime)) { [IO.Directory]::Move($runtime, $backup) }
     try {

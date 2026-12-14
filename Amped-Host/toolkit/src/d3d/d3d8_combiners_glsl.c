@@ -139,12 +139,23 @@ static int generate(const NV2ACombinerState *state, char *buf, int bufsize, int 
             continue;
         EMIT("layout(set = 1, binding = %d) uniform %s tex%d;\n", i,
              (state->amped_shadow_mask & (1u << i)) ? "sampler2D" :
-             m == NV2A_TEXMODE_3D ? "sampler3D" :
+             (m == NV2A_TEXMODE_3D || m == AMPED_TEXMODE_PINE) ? "sampler3D" :
              m == NV2A_TEXMODE_CUBEMAP ? "samplerCube" : "sampler2D", i);
     }
     EMIT("%s", hdr ? s_rc_helpers_hdr : s_rc_helpers);
+    if (state->tex_mode[2] == AMPED_TEXMODE_SNOW || state->tex_mode[2] == AMPED_TEXMODE_WIND_SNOW) {
+        static const char surface[] =
+#include "amped_snow_glsl.inc"
+        ;
+        if (state->tex_mode[2] == AMPED_TEXMODE_WIND_SNOW)
+            EMIT("#define AMPED_WIND_SNOW 1\n");
+        EMIT("%s", surface);
+    }
 
     EMIT("void main() {\n");
+    const int snow_pine = state->tex_mode[0] == AMPED_TEXMODE_SNOW_PINE;
+    if (snow_pine)
+        EMIT("    float pineCrown=0.;\n");
     if (hdr)
         EMIT("    float hi = pc.hdr.x;\n"
              "    float hlod = 1.0;\n");   /* BO-195: how much of a draw's gain its texture's mip keeps */
@@ -189,6 +200,16 @@ static int generate(const NV2ACombinerState *state, char *buf, int bufsize, int 
             unsigned f = state->amped_shadow_func & 7u;
             if (f == 0 || f == 7) {
                 EMIT("    x%d = vec4(%s);\n", 8 + i, f ? "1.0" : "0.0");
+            } else if (state->amped_shadow_func & 128u) {
+                /* Filter strict comparisons, never interpolate depth across silhouettes. */
+                EMIT("    {\n"
+                     "        vec2 uv = (i_t%d.xy / i_t%d.w) * pc.tex_scale[%d].xy;\n"
+                     "        float rz = clamp(i_t%d.z / i_t%d.w, 0.0, 16777215.0);\n"
+                     "        vec4 taps = floor(textureGather(tex%d, uv) * 16777215.0);\n"
+                     "        vec4 lit = vec4(greaterThan(taps, vec4(rz)));\n"
+                     "        vec2 f = fract(uv * vec2(textureSize(tex%d, 0)) - 0.5);\n"
+                     "        x%d = vec4(mix(mix(lit.w, lit.z, f.x), mix(lit.x, lit.y, f.x), f.y));\n"
+                     "    }\n", i, i, i, i, i, i, i, 8 + i);
             } else {
                 EMIT("    {\n"
                      "        vec2 uv = (i_t%d.xy / i_t%d.w) * pc.tex_scale[%d].xy;\n"
@@ -197,6 +218,8 @@ static int generate(const NV2ACombinerState *state, char *buf, int bufsize, int 
                      "        x%d = vec4(sd %s rz ? 1.0 : 0.0);\n"
                      "    }\n", i, i, i, i, i, i, i, 8 + i, op[f]);
             }
+        } else if (m == AMPED_TEXMODE_PINE) {
+            EMIT("    x%d = textureProjLod(tex%d, i_t%d, 0.0);\n", 8 + i, i, i);
         } else if (m == NV2A_TEXMODE_3D || m == NV2A_TEXMODE_CUBEMAP) {
             EMIT("    x%d = texture(tex%d, i_t%d.xyz, pc.tex_bias[%d]);\n", 8 + i, i, i, i);
         } else if ((m == NV2A_TEXMODE_BUMPENVMAP || m == NV2A_TEXMODE_BUMPENVMAP_LUM)
@@ -234,12 +257,47 @@ static int generate(const NV2ACombinerState *state, char *buf, int bufsize, int 
                 EMIT("        vec2 uv = gl_PointCoord;\n");
             else
                 EMIT("        vec2 uv = i_t%d.xy;\n", i);
-            if (m == NV2A_TEXMODE_2D && !powder_sprite)
+            if ((m == NV2A_TEXMODE_2D || m == AMPED_TEXMODE_SNOW || m == AMPED_TEXMODE_WIND_SNOW ||
+                 m == AMPED_TEXMODE_RIME || m == AMPED_TEXMODE_RIME_FADE || m == AMPED_TEXMODE_SNOW_PINE) && !powder_sprite)
                 /* As the MSL: only true 2D stages divide by q. */
                 EMIT("        if (pc.tex_mode[%d] == 1u && i_t%d.w != 0.0 && i_t%d.w != 1.0)"
                      " uv /= i_t%d.w;\n", i, i, i, i);
             EMIT("        x%d = texture(tex%d, uv * pc.tex_scale[%d].xy, pc.tex_bias[%d]);\n",
                  8 + i, i, i, i);
+            if (i == 0 && (m == AMPED_TEXMODE_RIME || m == AMPED_TEXMODE_RIME_FADE || snow_pine)) {
+                /* Treat the horizontal boughs and the top-down needle fans
+                 * differently. Retain the game's alpha, shadows and light volume. */
+                EMIT("        vec2 stepUV=pc.tex_scale[0].zw;\n"
+                     "        if (stepUV.y>0.) {\n"
+                     "            vec3 b=x8.rgb;\n"
+                     "            float leaf=smoothstep(.002,.043,b.g-b.b)*smoothstep(-.030,.025,b.g-b.r);\n"
+                     "            float l=dot(b,vec3(.23,.68,.09));\n"
+                     "            float face=smoothstep(.095,.41,l);\n"
+                     "            float shelf=0.;\n"
+                     "            if(stepUV.x>0.) {\n"
+                     "                vec2 top=uv*pc.tex_scale[0].xy-stepUV*vec2(.40,2.1);\n"
+                     "                shelf=clamp(x8.a-texture(tex0,top,pc.tex_bias[0]).a,0.,1.);\n"
+                     "            }\n"
+                     "            float rime=leaf*min(.80,.035+.70*face+.64*shelf);\n"
+                     "            vec3 frost=vec3(.78,.84,1.)*(.64+.36*l);\n");
+                /* The normal .1..1500 camera maps 90..140 units of view
+                 * depth to this interval. A negative x marks the distant
+                 * billboard, whose own diffuse lighting must stay intact. */
+                if (m == AMPED_TEXMODE_RIME_FADE || snow_pine)
+                    EMIT("            if(stepUV.x>=0.) rime*=1.-.85*smoothstep(.99895,.99935,gl_FragCoord.z);\n");
+                EMIT("            x8.rgb=mix(b,frost,rime);\n");
+                /* This billboard uses wrapping UVs. Keep the underlying needle
+                 * detail, light-volume modulation and branch alpha intact. */
+                if (snow_pine)
+                    EMIT("            if(stepUV.x < -1.5) {\n"
+                         "                float high=1.-smoothstep(.29,.56,fract(uv.y*pc.tex_scale[0].y));\n"
+                         "                pineCrown=high*(.65+.35*face);\n"
+                         "                x8.rgb=mix(x8.rgb,vec3(.98,.99,1.)*(.54+.46*face),.52+.41*high);\n"
+                         "            }\n");
+                EMIT("        }\n");
+            }
+            if (i == 2 && (m == AMPED_TEXMODE_SNOW || m == AMPED_TEXMODE_WIND_SNOW))
+                EMIT("        if (any(notEqual(pc.tex_scale[1].zw,vec2(0)))) x10.rgb = crystals(x10.rgb);\n");
             if (hdr && i == 0 && m == NV2A_TEXMODE_2D)
                 /* BO-195 P3: pc.hdr.w is the span in mip levels over which a gained draw's
                  * gain fades out (0: no fade); the unclamped LOD, the texture may have one level */
@@ -258,6 +316,13 @@ static int generate(const NV2ACombinerState *state, char *buf, int bufsize, int 
                 EMIT("            float detail = textureLod(tex3, folded, 0.0).a - 0.35068;\n");
                 EMIT("            x11.a += 1.421875 * amount * min(coverage, 1.0 - coverage) * detail;\n");
                 EMIT("        }\n");
+                if (state->amped_powder_detail == AMPED_POWDER_RIM) {
+                    /* Taper the boundary of large point sprites without moving or
+                     * respawning guest particles. Stick to particle-local UVs. */
+                    EMIT("        vec2 border = min(uv, 1.0 - uv);\n"
+                         "        float rim = smoothstep(0.0, 0.065, min(border.x, border.y));\n"
+                         "        x11.a *= mix(1.0, rim, amount);\n");
+                }
                 /* Small, still-dense particles are concentrated at the board edge. */
                 if (state->alpha_kill & 16u) {
                     EMIT("        float edge = i_t3.x * (1.0 - smoothstep(0.28, 0.50, footprint));\n");
@@ -401,6 +466,13 @@ static int generate(const NV2ACombinerState *state, char *buf, int bufsize, int 
              "        float hs = smoothstep(0.6, 1.0, max(res.r, max(res.g, res.b)));\n"
              "        res.rgb *= 1.0 + (hgz - 1.0) * hs * hs;\n"
              "    }\n");
+    if (snow_pine)
+        EMIT("    res.rgb=min(res.rgb*(1.+pineCrown*vec3(.56,.415,.28)),vec3(1.));\n");
+    /* The airborne wake reaches peak opacity at its exposed U=0 edge.
+     * Fade it and the V=1 tip after the guest alpha test so the fade
+     * itself can't be clipped to another hard boundary. */
+    if (state->amped_powder_detail == AMPED_POWDER_WAKE)
+        EMIT("    res.a *= smoothstep(0.0, 0.26, i_t0.x) * smoothstep(0.0, 0.36, 1.0 - i_t0.y);\n");
     EMIT("    o_color = res;\n");
     EMIT("}\n");
     return off;

@@ -108,6 +108,12 @@ typedef enum NV2AOutputMapping {
  * the alpha of a stage left off draws them black at 0. CLIPPLANE reads 0.
  */
 typedef enum NV2ATextureMode {
+    AMPED_TEXMODE_PINE = 8, /* Internal projected single-level light volume. */
+    AMPED_TEXMODE_SNOW = 9, /* Internal HD snow, still sampled as PROJECT2D. */
+    AMPED_TEXMODE_WIND_SNOW = 10, /* Snow with world-space wind relief. */
+    AMPED_TEXMODE_RIME = 11, /* Needle colour only, still sampled as PROJECT2D. */
+    AMPED_TEXMODE_RIME_FADE = 12, /* Distinct shader cache key for branch frost falloff. */
+    AMPED_TEXMODE_SNOW_PINE = 13, /* Match the frosted crown on the tall snow pine. */
     NV2A_TEXMODE_NONE     = 0,  /* No texture: the stage reads (0, 0, 0, 1) */
     NV2A_TEXMODE_2D       = 1,  /* PROJECT2D */
     NV2A_TEXMODE_3D       = 2,  /* PROJECT3D: volume texture */
@@ -269,7 +275,10 @@ typedef struct NV2ACombinerState {
      * Only select PROJECT3D stages with an available normalized depth image. */
     uint8_t amped_shadow_mask;
     uint8_t amped_shadow_func;
+    uint8_t amped_powder_detail; /* Keep the serialized state byte and the old rim value. */
 } NV2ACombinerState;
+
+enum { AMPED_POWDER_RIM = 1, AMPED_POWDER_WAKE = 2 };
 
 /**
  * Build combiner state from the NV2A's own registers, as the pushbuffer

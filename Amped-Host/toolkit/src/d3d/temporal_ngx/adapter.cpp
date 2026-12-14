@@ -103,8 +103,8 @@ extern "C" __declspec(dllexport) uint32_t amped_ngx_init(VkInstance instance,VkP
     std::fprintf(stderr,"[DLSS_NGX] device ready protect_clears=%u\n",protect);
     return 0;
 }
-extern "C" __declspec(dllexport) uint32_t amped_ngx_dispatch(const nvk_temporal_dispatch *p) {
-    if(!initialized||!parameters||!p||!p->cmd)return 1;
+static uint32_t prepare(VkCommandBuffer cmd,uint32_t rw,uint32_t rh,uint32_t ow,uint32_t oh) {
+    if(!initialized||!parameters||!cmd||!rw||!rh||!ow||!oh)return 1;
     if(!feature) {
         /* Official SDK render-preset hints, independent of render resolution.
          * Keep SDK choice unchanged unless this isolated trial requests one.
@@ -121,17 +121,25 @@ extern "C" __declspec(dllexport) uint32_t amped_ngx_dispatch(const nvk_temporal_
         std::fprintf(stderr,"[DLSS_NGX] requested_render_preset=%s (SDK hint, user override may take precedence)\n",
             requested?requested:"default");
         NVSDK_NGX_DLSS_Create_Params create{};
-        create.Feature.InWidth=p->color->w;create.Feature.InHeight=p->color->h;
-        create.Feature.InTargetWidth=p->output->w;create.Feature.InTargetHeight=p->output->h;
-        create.Feature.InPerfQualityValue=p->color->w==p->output->w?NVSDK_NGX_PerfQuality_Value_DLAA:NVSDK_NGX_PerfQuality_Value_MaxPerf;
+        create.Feature.InWidth=rw;create.Feature.InHeight=rh;
+        create.Feature.InTargetWidth=ow;create.Feature.InTargetHeight=oh;
+        create.Feature.InPerfQualityValue=rw==ow?NVSDK_NGX_PerfQuality_Value_DLAA:NVSDK_NGX_PerfQuality_Value_MaxPerf;
         create.InFeatureCreateFlags=NVSDK_NGX_DLSS_Feature_Flags_MVLowRes|NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
-        if(auto error=checked(NGX_VULKAN_CREATE_DLSS_EXT1(device,p->cmd,1,1,&feature,parameters,&create),"create"))return error;
+        if(auto error=checked(NGX_VULKAN_CREATE_DLSS_EXT1(device,cmd,1,1,&feature,parameters,&create),"create"))return error;
         std::fprintf(stderr,"[DLSS_NGX] created mode=%s input=%ux%u output=%ux%u\n",
             create.Feature.InPerfQualityValue==NVSDK_NGX_PerfQuality_Value_DLAA?"DLAA":"Performance",
-            p->color->w,p->color->h,p->output->w,p->output->h);
-        render_w=p->color->w;render_h=p->color->h;output_w=p->output->w;output_h=p->output->h;
+            rw,rh,ow,oh);
+        render_w=rw;render_h=rh;output_w=ow;output_h=oh;
     }
-    if(render_w!=p->color->w||render_h!=p->color->h||output_w!=p->output->w||output_h!=p->output->h)return 2;
+    return render_w==rw&&render_h==rh&&output_w==ow&&output_h==oh?0:2;
+}
+/* Optional extension. The ordinary dispatch still works with a v1 host. */
+extern "C" __declspec(dllexport) uint32_t amped_ngx_prepare_dlaa(VkCommandBuffer cmd,uint32_t w,uint32_t h) {
+    return prepare(cmd,w,h,w,h);
+}
+extern "C" __declspec(dllexport) uint32_t amped_ngx_dispatch(const nvk_temporal_dispatch *p) {
+    if(!p||!p->color||!p->output)return 1;
+    if(auto error=prepare(p->cmd,p->color->w,p->color->h,p->output->w,p->output->h))return error;
     auto color=resource(p->color),depth=resource(p->depth),motion=resource(p->motion),output=resource(p->output,true);
     NVSDK_NGX_VK_DLSS_Eval_Params evaluate{};
     evaluate.Feature.pInColor=&color;evaluate.Feature.pInOutput=&output;

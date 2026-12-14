@@ -92,7 +92,7 @@ function Write-GraphicsProfile($Reader, $File, $Initial, $Original, $Changes) {
     }
 }
 
-function Show-AmpedLauncherGraphics($Owner, $Reader, $File) {
+function Show-AmpedLauncherGraphics($Owner, $Reader, $File, $AlpineContext=$null) {
     $tools = Split-Path -Parent $Reader
     $initial = Join-Path $tools 'initial-settings.toml'
     $source = if ([IO.File]::Exists($File)) { $File } else { $initial }
@@ -100,6 +100,36 @@ function Show-AmpedLauncherGraphics($Owner, $Reader, $File) {
     $pages = [ordered]@{
         Display=@('window','aspect','vsync','match-fullscreen-refresh','fps','filter','overscan','performance')
         Quality=@('potato-mode','scale','hd-textures','aniso','aa','temporal-rendering','motion-blur','depth-of-field','crt')
+    }
+    $hasEdition = $false
+    if ($AlpineContext) {
+        $manager = $AlpineContext.Manager
+        $packArgs = $AlpineContext.Arguments
+        $packStatus = & $manager @packArgs -Action Status
+        $pages['Alpine'] = @()
+        $bundled = $packArgs.Installed -and $packStatus -eq 'Not installed' -and
+            [IO.File]::Exists((Join-Path $packArgs.Tools 'visual-packs/Alpine-Edition-2.0.0.zip'))
+        if ($bundled -or $packStatus -match '^(.+?)  \|  2\.0\.0/([a-z_]+)@([a-z]+)  \|') {
+            $hasEdition = $true
+            if ($bundled) { $activeSky,$activeDetail = 'high','full' }
+            else { $activeSky,$activeDetail = $Matches[2],$Matches[3] }
+            . (Join-Path (Split-Path -Parent $manager) 'daylight-zip.ps1')
+            $pages['Alpine'] = @('alpine_daylight','alpine_weather','alpine_detail')
+            foreach ($option in @(
+                @{id='alpine_daylight';label='Alpine Edition';values=@('false','true');labels=@('Off','On');default='false';help='Enable the visual pack for the next launch.'}
+                @{id='alpine_weather';label='Weather';values=@($dayWeather.Keys);labels=@($dayWeather.Values);default=$activeSky;help='Twilight cycles between sunset and northern lights in two minutes.'}
+                @{id='alpine_detail';label='Detail';values=@($dayLayers.Keys);labels=@('Lighting','Lighting + slopes','Full');default=$activeDetail;help='Slopes adds HD snow and trees. Full adds powder, reflections and adaptive blur.'}
+            )) {
+                $setting = 'graphics/'+$option.id
+                $quote = if ($option.id -eq 'alpine_daylight') { '' } else { '"' }
+                $choices = for ($i=0;$i -lt $option.values.Count;$i++) {
+                    $v = $quote+$option.values[$i]+$quote
+                    [pscustomobject]@{label=$option.labels[$i]; set=[pscustomobject]@{$setting=$v}}
+                }
+                $catalog[$option.id] = [pscustomobject]@{label=$option.label;help=$option.help;choices=$choices;
+                    defaults=[pscustomobject]@{$setting=($quote+$option.default+$quote)}}
+            }
+        }
     }
     $keys = foreach ($ids in $pages.Values) {
         foreach ($id in $ids) { foreach ($p in $catalog[$id].defaults.PSObject.Properties) { $p.Name.Replace('/','.') } }
@@ -165,6 +195,27 @@ function Show-AmpedLauncherGraphics($Owner, $Reader, $File) {
                 $page.Controls.Add($control); $editors[$id]=$control
                 $y+=38
             }
+            if ($pageName -eq 'Alpine') {
+                $packNote = New-Object Windows.Forms.Label
+                $packNote.SetBounds(14,145,421,140)
+                $packNote.ForeColor=[Drawing.Color]::FromArgb(180,219,248)
+                $page.Controls.Add($packNote)
+                if ($hasEdition) {
+                    $restore = New-LauncherButton 'Restore Alpine defaults' 14 255
+                    $restore.Top=294
+                    $restore.Add_Click({
+                        $editors['alpine_daylight'].SelectedIndex=0
+                        $editors['alpine_weather'].SelectedIndex=2
+                        $editors['alpine_detail'].SelectedIndex=2
+                    })
+                    $page.Controls.Add($restore)
+                } else {
+                    $packNote.Top=20
+                    $packNote.Text = if ($packStatus -like '*|  1.*') {
+                        'Alpine Daylight is installed. Open Visual packs in the launcher to update to Alpine Edition.'
+                    } else { 'Alpine Edition unavailable. Open Visual packs in the launcher to install or repair it.' }
+                }
+            }
         }
         $updateEnabled = {
             $potato=$editors['potato-mode'].Text -eq 'On'
@@ -172,7 +223,21 @@ function Show-AmpedLauncherGraphics($Owner, $Reader, $File) {
                 $editors[$id].Enabled=!$potato
             }
             $editors['match-fullscreen-refresh'].Enabled=$editors['window'].Text -eq 'Fullscreen'
+            if ($hasEdition) {
+                $on = $editors['alpine_daylight'].SelectedIndex -eq 1
+                $layer = $editors['alpine_detail'].SelectedIndex
+                $packNote.Text = if ($potato) { 'Suspended by Potato Mode. Your choices stay saved.' }
+                    elseif ($bundled) { 'Turning Alpine on installs the included pack when you next play. Choose weather and detail here before starting.' }
+                    elseif (!$on) { 'Installed and off. You can choose weather and detail now for the next time you enable Alpine.' }
+                    else {
+                        $note='Enabled for the next launch. Dynamic resolution pauses while Alpine is active.'
+                        if ($layer -gt 0) { $note += ' HD textures and slope detail are temporary. Missing materials reduce the pack to lighting.' }
+                        if ($editors['alpine_weather'].SelectedIndex -lt 2) { $note += ' Choose High or a weather preset for frosted branches.' }
+                        $note
+                    }
+            }
         }
+        if ($hasEdition) { foreach ($id in $pages['Alpine']) { $editors[$id].Add_SelectedIndexChanged($updateEnabled) } }
         $editors['potato-mode'].Add_SelectedIndexChanged($updateEnabled)
         $editors['window'].Add_SelectedIndexChanged($updateEnabled)
         & $updateEnabled
@@ -194,6 +259,10 @@ function Show-AmpedLauncherGraphics($Owner, $Reader, $File) {
                             $changes[$p.Name.Replace('/','.')]=$p.Value
                         }
                     }
+                }
+                if ($hasEdition -and ($changes.Keys -like 'graphics.alpine_*') -and
+                    (& $manager @packArgs -Action Status) -cne $packStatus) {
+                    throw 'The visual pack changed. Reopen Graphics to reload its settings.'
                 }
                 Write-GraphicsProfile $Reader $File $initial $state $changes
                 $dialog.DialogResult='OK'

@@ -9,6 +9,13 @@ static struct {
     uint64_t frame;
     int have, previous_valid;
 } s_temporal_camera;
+/* The terrain disappears in upward replay views. These course-specific
+ * world draws share its camera. Keep the candidate until the HUD boundary
+ * so a later terrain draw always wins. Never reuse a previous-frame view. */
+static struct {
+    double matrix[16];
+    uint64_t frame_plus_one;
+} s_alpine_camera;
 static uint64_t s_temporal_world_frame = UINT64_MAX;
 static uint32_t s_temporal_render_w, s_temporal_render_h;
 static unsigned s_temporal_world_scale = 1;
@@ -37,6 +44,13 @@ static int temporal_fast_on(void)
     static int checked, enabled;
     if (!checked) { checked = 1; enabled = getenv("AMPED_TEST_TEMPORAL_FAST") != NULL; }
     return enabled || world_fx_on();
+}
+/* Four clocks per world draw used to run even with profiling disabled. */
+static int temporal_profile_hooks(void)
+{
+    static int profile = -1;
+    if (profile < 0) profile = preview_flag("AMPED_TEST_TEMPORAL_CPU_TIMING");
+    return profile && s_scene_probe_armed && temporal_fast_on();
 }
 static int temporal_continuous_on(void)
 {
@@ -166,7 +180,7 @@ static void temporal_world_jitter_impl(struct nv2a_vp_consts *viewport, const Re
 }
 static void temporal_world_jitter(struct nv2a_vp_consts *viewport, const RenderTarget *rt, const DepthTarget *depth)
 {
-    uint64_t start = temporal_fast_on() && s_scene_probe_armed ? now_ns() : 0;
+    uint64_t start = temporal_profile_hooks() ? now_ns() : 0;
     temporal_world_jitter_impl(viewport,rt,depth);
     if (start) s_temporal_hook_ns[0] += now_ns()-start;
 }
@@ -187,11 +201,28 @@ static void temporal_motion_gpu_cleanup(int idle)
     memset(&s_temporal_camera_gpu, 0, sizeof s_temporal_camera_gpu);
 }
 
+static int alpine_camera_shader(uint32_t shader)
+{
+    /* Matched every overlapping terrain view on the Snow Summit and
+     * Brighton test routes. Sky draws can have a translated origin. */
+    return shader == 0x960FD6CEu || shader == 0x23B55A11u;
+}
 static int temporal_camera_pending(const RenderTarget *rt, const DepthTarget *dt, uint32_t shader)
 {
-    return (shader == 0xE420C140u || shader == 0xFD2A819Bu) && dt->zeta == 0x0061C000u
+    return (shader == 0xE420C140u || shader == 0xFD2A819Bu
+            || (alpine_camera_shader(shader) && s_alpine_camera.frame_plus_one != s_presents+1
+                && (nv2a_host_world_fx() & NV2A_WORLD_LIGHT_MASK))) && dt->zeta == 0x0061C000u
         && (rt->offset == 0x00874000u || rt->offset == 0x00748000u)
         && !(s_temporal_camera.have && s_temporal_camera.frame == s_presents);
+}
+static void temporal_camera_commit(const double matrix[16])
+{
+    s_temporal_camera.previous_valid = s_temporal_camera.have && s_temporal_camera.frame + 1 == s_presents;
+    if (s_temporal_camera.previous_valid)
+        memcpy(s_temporal_camera.previous, s_temporal_camera.current, sizeof s_temporal_camera.previous);
+    memcpy(s_temporal_camera.current, matrix, sizeof s_temporal_camera.current);
+    s_temporal_camera.frame = s_presents;
+    s_temporal_camera.have = 1;
 }
 static void temporal_camera_track(const struct nv2a_pb_vsh *v, const RenderTarget *rt,
                                    const DepthTarget *dt, uint32_t shader,
@@ -201,12 +232,12 @@ static void temporal_camera_track(const struct nv2a_pb_vsh *v, const RenderTarge
     double matrix[16], inverse[16];
     if (!nvk_temporal_camera_clip(&v->c[96][0], v->c[58], v->c[59], viewport->c, 1, matrix)
         || !nvk_temporal_inverse(matrix, inverse)) return;
-    s_temporal_camera.previous_valid = s_temporal_camera.have && s_temporal_camera.frame + 1 == s_presents;
-    if (s_temporal_camera.previous_valid)
-        memcpy(s_temporal_camera.previous, s_temporal_camera.current, sizeof matrix);
-    memcpy(s_temporal_camera.current, matrix, sizeof matrix);
-    s_temporal_camera.frame = s_presents;
-    s_temporal_camera.have = 1;
+    if (alpine_camera_shader(shader)) {
+        memcpy(s_alpine_camera.matrix, matrix, sizeof matrix);
+        s_alpine_camera.frame_plus_one = s_presents+1;
+        return;
+    }
+    temporal_camera_commit(matrix);
 }
 typedef struct {
     uint32_t frame, color, depth, shader, start, primitive, indices, inline_data;
@@ -216,11 +247,14 @@ typedef struct {
     float projected[3][4];
 } TemporalMotionRecord;
 
+#include "amped_temporal_vertices.h"
+
 typedef struct {
     TemporalMotionRecord row;
     struct nv2a_vp_consts viewport;
     uint32_t program[NV2A_VSH_SLOTS][4], length;
     float *vertices;
+    TemporalVertexStore *store;
     uint32_t *indices;
     uint32_t first_vertex, vertex_count, index_count, topology, cull, front;
 } TemporalSkinRecord;
@@ -234,7 +268,8 @@ static struct {
 static void temporal_skin_release(TemporalSkinRecord *records, unsigned count)
 {
     for (unsigned i = 0; i < count; ++i) {
-        free(records[i].vertices);
+        temporal_vertices_drop(records[i].store);
+        records[i].store = NULL;
         free(records[i].indices);
         records[i].vertices = NULL;
         records[i].indices = NULL;
@@ -289,17 +324,24 @@ static void temporal_skin_record(const TemporalMotionRecord *row, const struct n
     if (s_temporal_skin.count >= 16) { s_temporal_skin.overflow = 1; return; }
     if (!vertices || !nf4 || nf4 > 16 || !slots || !indices || !index_count
         || index_count > 65536 || !count || count > 8192) { s_temporal_skin.overflow = 1; return; }
-    for (unsigned i = 0; i < nf4; ++i) if (slots[i] < 0 || slots[i] >= 16) { s_temporal_skin.overflow = 1; return; }
     for (uint32_t i = 0; i < index_count; ++i) if (indices[i] >= count) { s_temporal_skin.overflow = 1; return; }
     TemporalSkinRecord *capture = &s_temporal_skin.current[s_temporal_skin.count];
-    capture->vertices = malloc((size_t)count * 16 * 4 * sizeof(float));
-    s_temporal_snapshot_bytes += (uint64_t)count*16*4*sizeof(float);
+    static int reuse = -1;
+    if (reuse < 0) reuse = preview_flag("AMPED_TEST_POSE_REUSE");
+    const int cache = reuse && temporal_fast_on();
     capture->indices = malloc((size_t)index_count * sizeof(uint32_t));
-    if (!capture->vertices || !capture->indices) {
-        free(capture->vertices); free(capture->indices);
-        capture->vertices = NULL; capture->indices = NULL;
-        s_temporal_skin.overflow = 1; return;
+    if (!capture->indices) { s_temporal_skin.overflow = 1; return; }
+    static uint64_t serial;
+    TemporalVertexStore *old = s_temporal_skin.count < s_temporal_skin.previous_count ?
+        s_temporal_skin.previous[s_temporal_skin.count].store : NULL;
+    capture->store=temporal_vertices_make(old,cache ? &serial : NULL,count,nf4,slots,v->inl,vertices);
+    if (!capture->store) {
+        free(capture->indices); capture->indices=NULL;
+        s_temporal_skin.overflow=1; return;
     }
+    if (capture->store != old)
+        s_temporal_snapshot_bytes += (size_t)count*(64+capture->store->nf4*4)*sizeof(float);
+    capture->vertices=capture->store->expanded;
     ++s_temporal_skin.count;
     capture->row = *row;
     capture->viewport = *viewport;
@@ -311,12 +353,6 @@ static void temporal_skin_record(const TemporalMotionRecord *row, const struct n
     capture->topology = topology;
     capture->cull = cull; capture->front = front;
     memcpy(capture->indices, indices, (size_t)index_count * sizeof(uint32_t));
-    for (uint32_t i = 0; i < count; ++i) {
-        float *output = capture->vertices + (size_t)i * 64;
-        memcpy(output, v->inl, 16 * 4 * sizeof(float));
-        for (unsigned k = 0; k < nf4; ++k)
-            memcpy(output + slots[k] * 4, vertices + ((size_t)i * nf4 + k) * 4, 4 * sizeof(float));
-    }
     /* Reference samples must describe the actual gathered render inputs,
      * rather than a second read of guest memory that may already be reused.
      * CPU interpretation is an intrusive proof, not part of continuous output. */
@@ -352,7 +388,7 @@ static void temporal_motion_record_impl(const struct nv2a_pb_draw *d, const Rend
     const struct nv2a_pb_vsh *v = nv2a_pb_vsh_state();
     uint32_t len = 0;
     char path[1024];
-    uint64_t stamp = temporal_fast_on() && s_scene_probe_armed ? now_ns() : 0, stage;
+    uint64_t stamp = temporal_profile_hooks() ? now_ns() : 0, stage;
     if (!checked) {
         const char *flag = getenv("AMPED_TEST_MOTION_CAPTURE");
         enabled = flag && !strcmp(flag, "1");
@@ -473,7 +509,7 @@ static void temporal_motion_record(const struct nv2a_pb_draw *d, const RenderTar
                                     uint32_t index_count, uint32_t topology, uint32_t cull, uint32_t front,
                                     uint32_t selected_shader)
 {
-    uint64_t start = temporal_fast_on() && s_scene_probe_armed ? now_ns() : 0;
+    uint64_t start = temporal_profile_hooks() ? now_ns() : 0;
     temporal_motion_record_impl(d,rt,dt,viewport,vertices,nf4,slots,first,count,indices,index_count,topology,cull,front,selected_shader);
     if (start) s_temporal_hook_ns[1] += now_ns()-start;
 }

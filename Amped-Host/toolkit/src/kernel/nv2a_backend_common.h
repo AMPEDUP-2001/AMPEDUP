@@ -1129,11 +1129,15 @@ void nv2a_host_set_snow_gather_test(int enabled);
 int nv2a_host_snow_gather_test(void);
 int   nv2a_host_post_aa(void);
 void  nv2a_host_set_post_aa(int aa);
-/* Independent live world effects: motion quality 0..3, DoF strength 0..100.
- * Both values share an atomic snapshot: motion bits 0..1, DoF bits 2..8.
- * An acquire snapshot prevents
- * the UI thread from changing a render-frame's effective pair halfway through. */
-enum { NV2A_WORLD_DOF_SHIFT = 2, NV2A_WORLD_DOF_MASK = 127u << NV2A_WORLD_DOF_SHIFT };
+/* Live world effects share one atomic snapshot. Motion quality occupies
+ * bits 0..1, DoF strength (0..100) bits 2..8 and lighting quality bits 9..11. */
+enum { NV2A_WORLD_DOF_SHIFT = 2, NV2A_WORLD_DOF_MASK = 127u << NV2A_WORLD_DOF_SHIFT,
+       NV2A_WORLD_LIGHT_SHIFT = 9, NV2A_WORLD_LIGHT_MASK = 15u << NV2A_WORLD_LIGHT_SHIFT,
+       NV2A_WORLD_LIGHT_HIGH = 3u, NV2A_WORLD_LIGHT_FLURRIES = 4u,
+       NV2A_WORLD_LIGHT_GOLDEN = 5u, NV2A_WORLD_LIGHT_GOLDEN_SNOW = 6u,
+       NV2A_WORLD_LIGHT_AURORA = 7u, NV2A_WORLD_LIGHT_AURORA_SNOW = 8u,
+       NV2A_WORLD_LIGHT_TWILIGHT = 9u };
+void nv2a_host_set_world_lighting(int quality);
 void nv2a_host_set_world_motion_blur(int quality);
 void nv2a_host_set_world_dof(int strength);
 unsigned nv2a_host_world_fx(void);

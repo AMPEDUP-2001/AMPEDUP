@@ -33,7 +33,7 @@ static void world_dof_cleanup(void)
     "float defocus(vec2 uv){float f=max(imageLoad(focusState,ivec2(0)).r,0.001);" \
     "return smoothstep(0.0,1.0,1.0-1.5*f/max(distanceAt(uv),0.001));}\n"
 
-static int world_dof_init(void)
+static int world_dof_pipelines(void)
 {
     static const char filter_shader[]=
         "#version 450\nlayout(local_size_x=8,local_size_y=8) in;\n"
@@ -69,12 +69,11 @@ static int world_dof_init(void)
         "vec3 c=layer.a>1e-5?layer.rgb/layer.a:base.rgb;\n"
         "float blend=smoothstep(0.0,2.857143,radius)*smoothstep(0.0,0.02,layer.a);\n"
         "imageStore(result,p,vec4(mix(base.rgb,c,blend),base.a));}\n";
-    if (s_world_dof.ready) return 1;
-    if (s_world_dof.failed) return 0;
+    if (s_world_dof.composite.pipeline) return 1;
     const VkDescriptorType types[]={VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
     if (!temporal_fast_layout(&s_world_dof.filter,types,4,sizeof(WorldFxParams),VK_SHADER_STAGE_COMPUTE_BIT)
-        || !temporal_fast_compute(&s_world_dof.filter,filter_shader,"AMPEDUP depth-of-field far-layer pyramid")) goto fail;
+        || !temporal_fast_compute(&s_world_dof.filter,filter_shader,"AMPEDUP depth-of-field far-layer pyramid")) return 0;
     VkDescriptorSetLayoutBinding bindings[5]={
         {0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,NULL},
         {1,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,NULL},
@@ -82,12 +81,20 @@ static int world_dof_init(void)
         {3,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,NULL},
         {4,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,NULL}};
     VkDescriptorSetLayoutCreateInfo si={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,.bindingCount=5,.pBindings=bindings};
-    if (vkCreateDescriptorSetLayout(s_dev,&si,NULL,&s_world_dof.composite.set_layout)!=VK_SUCCESS) goto fail;
+    if (vkCreateDescriptorSetLayout(s_dev,&si,NULL,&s_world_dof.composite.set_layout)!=VK_SUCCESS) return 0;
     VkPushConstantRange range={VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(WorldFxParams)};
     VkPipelineLayoutCreateInfo pi={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,
         .pSetLayouts=&s_world_dof.composite.set_layout,.pushConstantRangeCount=1,.pPushConstantRanges=&range};
     if (vkCreatePipelineLayout(s_dev,&pi,NULL,&s_world_dof.composite.layout)!=VK_SUCCESS
-        || !temporal_fast_compute(&s_world_dof.composite,composite_shader,"AMPEDUP continuous depth-of-field composite")) goto fail;
+        || !temporal_fast_compute(&s_world_dof.composite,composite_shader,"AMPEDUP continuous depth-of-field composite")) return 0;
+    return 1;
+}
+
+static int world_dof_init(void)
+{
+    if (s_world_dof.ready) return 1;
+    if (s_world_dof.failed) return 0;
+    if (!world_dof_pipelines()) goto fail;
     uint32_t w=s_temporal_fast.ow,h=s_temporal_fast.oh;
     for (unsigned i=0;i<WORLD_DOF_LEVELS;++i) {
         w=(w+1)/2;h=(h+1)/2;

@@ -6,6 +6,29 @@ static unsigned failures, checks;
 
 int main(void)
 {
+    /* A still camera leaves object blur alone. A fast pan shortens only the
+     * cap, then restores it in real time independently of refresh rate. */
+    const float dt=1000.f/60.f;
+    CHECK(nvk_world_pan_limit(1.,dt,0)==.04f);
+    CHECK(nvk_world_pan_limit(1.00001,dt,.04f)==.04f);
+    CHECK(nvk_world_pan_limit(.97,dt,0)==.016f);
+    CHECK(nvk_world_pan_limit(NAN,dt,.02f)==.04f);
+    CHECK(nvk_world_pan_limit(.95,NAN,.02f)==.04f);
+    CHECK(nvk_world_pan_limit(.95,0,.02f)==.04f);
+    CHECK(nvk_world_pan_limit(.95,100,.02f)==.04f);
+    float normal=nvk_world_pan_limit(cos(.07),dt,0);
+    CHECK(normal>.016f && normal<.04f);
+    CHECK(fabsf(normal-nvk_world_pan_limit(cos(.14),2*dt,0))<.0001f);
+    CHECK(fabsf(normal-nvk_world_pan_limit(cos(.035),dt*.5f,0))<.0001f);
+    float recovery=.016f;
+    for (unsigned i=1;i<=4;++i) {
+        recovery=nvk_world_pan_limit(1.,dt,recovery);
+        CHECK(fabsf(recovery-(.016f+i*.006f))<.000001f);
+    }
+    CHECK(nvk_world_pan_limit(1.,dt,recovery)==.04f);
+    CHECK(fabsf(nvk_world_pan_limit(1.,2*dt,.016f)-.028f)<.000001f);
+    CHECK(nvk_world_pan_limit(.9,dt,.032f)==.016f);
+    CHECK(nvk_world_pan_limit(1.,dt,.016f)<nvk_world_pan_limit(1.,dt,0));
     /* A translated, rotated, off-axis camera, including homogeneous rescaling. */
     const double right[3] = {0.8,0,-0.6}, up[3] = {0,1,0}, forward[3] = {0.6,0,0.8};
     const double eye[3] = {12,-3,42};

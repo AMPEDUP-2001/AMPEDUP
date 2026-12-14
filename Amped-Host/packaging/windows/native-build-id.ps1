@@ -7,6 +7,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $hashes = [Collections.Generic.SortedDictionary[string,string]]::new([StringComparer]::Ordinal)
 $sha = [Security.Cryptography.SHA256]::Create()
 $launcherFiles = @('Bootstrap.cs','ampedup.ico','README.txt','launch.ps1','launcher-wizard.ps1',
+    'alpine-edition-ui.ps1','daylight-pack.ps1','daylight-store.ps1','daylight-zip.ps1','build-daylight.py','test-alpine-installed.ps1',
     'launcher-graphics.ps1','play-shortcuts.ps1','initial-settings.toml','package-options.json',
     'game-language.ps1','setup.ps1','setup-wizard.ps1','update.ps1','update-wizard.ps1','update-core.ps1')
 try {

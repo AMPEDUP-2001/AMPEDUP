@@ -10,7 +10,9 @@ typedef struct {
     VkPipeline pipeline;
     VkDescriptorSet set;
     uint32_t program[NV2A_VSH_SLOTS][4], start, length;
+    uint64_t uploaded[2];
 } TemporalSkinGpu;
+static uint64_t s_pose_bytes, s_pose_saved, s_pose_checked, s_pose_invalid;
 static TemporalSkinGpu s_temporal_skin_gpu[2][16];
 static uint64_t s_temporal_skin_retire[2];
 static uint64_t s_temporal_skin_prepared[2] = {UINT64_MAX, UINT64_MAX};
@@ -41,6 +43,11 @@ static void temporal_skin_gpu_cleanup(int idle)
         (fprintf)(stderr, "[TEMPORAL_SKIN_CACHE] created=%llu reused=%llu, released after device idle\n",
                   (unsigned long long)s_temporal_skin_gpu_created, (unsigned long long)s_temporal_skin_gpu_hits);
     s_temporal_skin_gpu_created = s_temporal_skin_gpu_hits = 0;
+    if (s_pose_bytes)
+        (fprintf)(stderr,"[POSE_REUSE] total=%llu saved=%llu checked=%llu invalid=%llu\n",
+            (unsigned long long)s_pose_bytes,(unsigned long long)s_pose_saved,
+            (unsigned long long)s_pose_checked,(unsigned long long)s_pose_invalid);
+    s_pose_bytes=s_pose_saved=s_pose_checked=s_pose_invalid=0;
 }
 
 /* Bounded real current/previous skeletal evaluation. All owned snapshots are
@@ -148,7 +155,28 @@ static int temporal_skin_evaluate(const TemporalSkinRecord *current,
         ++s_temporal_skin_gpu_created;
     }
     }
-    for (unsigned i = 0; i < 5; ++i) memcpy(buffers[i].map, inputs[i], (size_t)sizes[i]);
+    for (unsigned i = 0; i < 5; ++i) {
+        if (cache && i>=3) {
+            const uint64_t revision=(i==3 ? current : previous)->store->revision;
+            if (revision) s_pose_bytes+=sizes[i];
+            if (revision && revision==cache->uploaded[i-3]) {
+                static int verify=-1;
+                if (verify<0) verify=preview_flag("AMPED_TEST_POSE_VERIFY");
+                if (verify && (s_presents%61)==0) {
+                    ++s_pose_checked;
+                    if (memcmp(buffers[i].map,inputs[i],(size_t)sizes[i])) {
+                        ++s_pose_invalid;
+                        memcpy(buffers[i].map,inputs[i],(size_t)sizes[i]);
+                        continue;
+                    }
+                }
+                s_pose_saved+=sizes[i];
+                continue;
+            }
+            cache->uploaded[i-3]=revision;
+        }
+        memcpy(buffers[i].map, inputs[i], (size_t)sizes[i]);
+    }
     end_encoder(); ensure_cmd();
     if (!s_cmd) goto done;
     uint32_t count = current->vertex_count;

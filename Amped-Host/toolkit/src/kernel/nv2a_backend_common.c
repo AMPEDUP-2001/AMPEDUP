@@ -883,6 +883,10 @@ static void world_fx_set(int setting, unsigned shift, unsigned mask, unsigned ma
 }
 void nv2a_host_set_world_motion_blur(int quality) { world_fx_set(quality, 0, 3u, 3); }
 void nv2a_host_set_world_dof(int strength) { world_fx_set(strength, NV2A_WORLD_DOF_SHIFT, 127u, 100); }
+void nv2a_host_set_world_lighting(int quality) {
+    world_fx_set(quality, NV2A_WORLD_LIGHT_SHIFT, NV2A_WORLD_LIGHT_MASK >> NV2A_WORLD_LIGHT_SHIFT,
+                 NV2A_WORLD_LIGHT_TWILIGHT);
+}
 unsigned nv2a_host_world_fx(void) { return atomic_load_explicit(&s_world_fx, memory_order_acquire); }
 
 static volatile int s_post_aa = -1;          /* -1: not read yet */

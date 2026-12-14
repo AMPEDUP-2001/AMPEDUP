@@ -10,7 +10,8 @@
  * Cache file <dir>/vk_spirv.bin in nv2a_pcache's record format (nv2a_pcache.h,
  * the Metal pipeline cache's): version "vk spirv 1; glslang <ver>", records of
  * type 0 holding the 64-bit key (FNV-1a of the stage and the source) and the
- * words, appended as they are compiled.
+ * words, appended as they are compiled. Oversized records have their own
+ * vk_spirv_large.bin so old readers never truncate the standard cache.
  */
 #if defined(__linux__) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE
@@ -113,38 +114,35 @@ static void insert(uint64_t key, uint32_t *words, uint32_t n)
 }
 
 /* The SPIR-V records: type 0, payload the 64-bit key then the words. */
-static nv2a_pcache *s_file;
+static nv2a_pcache *s_file, *s_large;
+static int s_large_disabled;
 
-/* s_lock held. Opens the file (again: `reload` closes it first, to take in
- * what another process appended) and puts its records in the table; one
- * already there is kept. */
-static void load(int reload)
+/* Called under s_lock. Large files are created only on the first write.
+ * A reload takes in other processes' records without replacing live entries. */
+static nv2a_pcache *open_spirv(int large, int create, int reload)
 {
     char dir[1024], path[1100], ver[128], msg[256];
+    const char *name = large ? "vk_spirv_large.bin" : "vk_spirv.bin";
+    nv2a_pcache *file;
     size_t i, n;
-
-    s_loaded = 1;
-    if (reload) {
-        if (!s_file)
-            return;
-        nv2a_pcache_close(s_file);
-        s_file = NULL;
-    }
-    if (!nvk_cache_dir(dir, sizeof dir)
-            || snprintf(path, sizeof path, "%s/vk_spirv.bin", dir) >= (int)sizeof path)
-        return;
+    int len;
+    if (!nvk_cache_dir(dir, sizeof dir))
+        return NULL;
+    len = snprintf(path, sizeof path, "%s/%s", dir, name);
+    if (len < 0 || (size_t)len >= sizeof path || (!create && access(path, F_OK) != 0))
+        return NULL;
     snprintf(ver, sizeof ver, "vk spirv %s; glslang %d.%d.%d", spv_demote() ? "1" : "1 (1.5)",
-             GLSLANG_VERSION_MAJOR,
-             GLSLANG_VERSION_MINOR, GLSLANG_VERSION_PATCH);
-    s_file = nv2a_pcache_open(path, ver, msg, sizeof msg);
-    if (!s_file)
-        return;
-    n = nv2a_pcache_count(s_file);
+             GLSLANG_VERSION_MAJOR, GLSLANG_VERSION_MINOR, GLSLANG_VERSION_PATCH);
+    file = large ? nv2a_pcache_open_large(path, ver, msg, sizeof msg)
+                 : nv2a_pcache_open(path, ver, msg, sizeof msg);
+    if (!file)
+        return NULL;
+    n = nv2a_pcache_count(file);
     for (i = 0; i < n; i++) {
         const void *d;
         uint32_t type, len, *w;
         uint64_t key;
-        if (!nv2a_pcache_get(s_file, i, &type, &d, &len) || type != 0 || len < 12 || len % 4)
+        if (!nv2a_pcache_get(file, i, &type, &d, &len) || type != 0 || len < 12 || len % 4)
             continue;
         memcpy(&key, d, 8);
         w = (uint32_t *)malloc(len - 8);
@@ -155,6 +153,18 @@ static void load(int reload)
     }
     if (!reload)
         fprintf(stderr, LOGP "SPIR-V cache %s: %s\n", path, msg);
+    return file;
+}
+
+static void load(int reload)
+{
+    s_loaded = 1;
+    if (reload && !s_file)
+        return;
+    nv2a_pcache_close(s_file);
+    nv2a_pcache_close(s_large);
+    s_file = open_spirv(0, 1, reload);
+    s_large = s_file && !s_large_disabled ? open_spirv(1, 0, reload) : NULL;
 }
 
 void nvk_glsl_reload(void)
@@ -168,15 +178,27 @@ void nvk_glsl_reload(void)
 static void store(uint64_t key, const uint32_t *w, uint32_t n)
 {
     uint8_t *rec;
-    uint32_t len = 8 + n * 4;
-    if (!s_file || len > NV2A_PCACHE_MAX_LEN || !(rec = (uint8_t *)malloc(len)))
+    uint32_t len;
+    nv2a_pcache **dest;
+    if (!s_file || n > (NV2A_PCACHE_LARGE_MAX_LEN - 8u) / 4u)
+        return;
+    len = 8u + n * 4u;
+    dest = len > NV2A_PCACHE_MAX_LEN ? &s_large : &s_file;
+    if (dest == &s_large && !s_large && !s_large_disabled) {
+        s_large = open_spirv(1, 1, 0);
+        if (!s_large)
+            s_large_disabled = 1;
+    }
+    if (!*dest || !(rec = (uint8_t *)malloc(len)))
         return;
     memcpy(rec, &key, 8);
     memcpy(rec + 8, w, (size_t)n * 4);
-    if (nv2a_pcache_put(s_file, 0, rec, len) < 0) {
-        XR_ERROR( LOGP "SPIR-V cache: cannot append; off for this run\n");
-        nv2a_pcache_close(s_file);
-        s_file = NULL;
+    if (nv2a_pcache_put(*dest, 0, rec, len) < 0) {
+        XR_ERROR( LOGP "SPIR-V cache: cannot append; off for this file\n");
+        nv2a_pcache_close(*dest);
+        *dest = NULL;
+        if (dest == &s_large)
+            s_large_disabled = 1;
     }
     free(rec);
 }

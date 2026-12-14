@@ -1,14 +1,20 @@
 <p align="center"><img src="docs/ampedup.png" width="112" alt="AMPEDUP! mountain and snowboard emblem"></p>
 
-# AMPEDUP! 1.0
+# AMPEDUP! 1.1
 
 An unofficial static recompilation of the original Xbox version of *Amped: Freestyle Snowboarding* for Windows x64. It runs the original courses, physics, music and menus using data from your own disc, with optional **21:9 ultrawide gameplay**.
 
 <a href="https://recomplauncher.com/game/ampedup"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-[Download for Windows](https://github.com/AMPEDUP-2001/AMPEDUP/releases/latest) · [Updating](#update-an-existing-installation) · [Direct launch](#start-directly-from-a-desktop-shortcut) · [System requirements](#system-requirements) · [Build from source](docs/building.md) · [Release notes](docs/release-1.0.md) · [HD comparison gallery](docs/screenshots/hd-pack/README.md) · [Credits](#credits)
+[Download for Windows](https://github.com/AMPEDUP-2001/AMPEDUP/releases/latest) · [Updating](#update-an-existing-installation) · [Direct launch](#start-directly-from-a-desktop-shortcut) · [System requirements](#system-requirements) · [Build from source](docs/building.md) · [Release notes](docs/release-1.1.md) · [HD comparison gallery](docs/screenshots/hd-pack/README.md) · [Credits](#credits)
 
-**New in 1.0** — Set your own keyboard controls, change graphics before launch, and start directly from a TV shortcut. A built-in Snow Summit performance check lets you share frame pacing from your own PC. [1.0 notes and screenshots](docs/release-1.0.md).
+**New in 1.1** — Alpine Edition adds optional lighting, weather and snow effects. Try **Graphics → Alpine → Twilight** for a sunset that turns into northern lights. The pack starts off. [How to enable Alpine and update from 1.0](docs/release-1.1.md).
+
+[![Snow Summit at 4× with original textures on the left and Alpine Twilight on the right](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v1.1/AMPEDUP-1.1-Summit-01.jpg)](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v1.1/AMPEDUP-1.1-Summit.mp4)
+
+[Watch the 30-second comparison](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v1.1/AMPEDUP-1.1-Summit.mp4) · [See all three comparisons](docs/release-1.1.md#snow-summit-comparison)
+
+**Also available** — Set your own keyboard controls, change graphics before launch, and start directly from a TV shortcut. A built-in Snow Summit performance check lets you share frame pacing from your own PC. [1.0 notes and screenshots](docs/release-1.0.md).
 
 [![Keyboard remapping, the original Controller menu, pre-launch Graphics and the Snow Summit performance report](docs/screenshots/1.0/features.jpg)](https://github.com/AMPEDUP-2001/AMPEDUP/releases/tag/v1.0)
 
@@ -34,10 +40,10 @@ These are in-game captures at 4× internal resolution. Original is on the left a
 
 ## Play on Windows
 
-Choose a Windows installer from the [1.0 release](https://github.com/AMPEDUP-2001/AMPEDUP/releases/tag/v1.0).
+Choose a Windows installer from the [1.1 release](https://github.com/AMPEDUP-2001/AMPEDUP/releases/tag/v1.1).
 
-- **Online** downloads the build tools during setup. [Setup-AMPEDUP-1.0-Online.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v1.0/Setup-AMPEDUP-1.0-Online.exe)
-- **All-in-one** includes the build tools and installs offline. [Setup-AMPEDUP-1.0.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v1.0/Setup-AMPEDUP-1.0.exe)
+- **Online** downloads the build tools during setup. [Setup-AMPEDUP-1.1-Online.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v1.1/Setup-AMPEDUP-1.1-Online.exe)
+- **All-in-one** includes the build tools and installs offline. [Setup-AMPEDUP-1.1.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v1.1/Setup-AMPEDUP-1.1.exe)
 
 1. Open the installer you downloaded.
 2. Choose your matching XISO, a new installation folder, and whether to create a desktop shortcut.
@@ -50,11 +56,11 @@ For RecompLauncher, use the Windows x64 ZIP and select the reference XISO or the
 
 ## Update an existing installation
 
-**Standalone installation:** close the game and select your existing installation in [Update-AMPEDUP-1.0.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v1.0/Update-AMPEDUP-1.0.exe). The updater verifies the retained disc files, preserves your profile and keeps rollback copies of changed program files.
+**Standalone installation:** close the game and select your existing installation in [Update-AMPEDUP-1.1.exe](https://github.com/AMPEDUP-2001/AMPEDUP/releases/download/v1.1/Update-AMPEDUP-1.1.exe). The updater verifies the retained disc files, preserves your profile and keeps rollback copies of changed program files.
 
-Updating from 0.9.6 rebuilds locally. Later changes limited to the launcher, docs or release media reuse the verified game build. The standalone launcher's **Updates** button opens the latest release page. [Updater and recovery details](docs/STANDALONE-UPDATER.md).
+Updating from 1.0 rebuilds locally. Later changes limited to the launcher, docs or release media reuse the verified game build. The standalone launcher's **Updates** button opens the latest release page. [Updater and recovery details](docs/STANDALONE-UPDATER.md).
 
-**RecompLauncher installation:** use Update, then run Easy Setup with your supported ISO or extracted folder when prompted. Version 1.0 builds a new runtime and keeps your existing profile. Discover can take time to show a new GitHub release.
+**RecompLauncher installation:** use Update, then run Easy Setup with your supported ISO or extracted folder when prompted. Version 1.1 builds a new runtime and keeps your existing profile. Discover can take time to show a new GitHub release.
 
 ## Start directly from a desktop shortcut
 

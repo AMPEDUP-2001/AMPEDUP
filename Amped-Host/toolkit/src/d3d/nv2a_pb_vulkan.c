@@ -66,6 +66,7 @@
 
 #include "amped_gather_trace.h"
 #include "amped_gather_fast.h"
+#include "nv2a_powder_strip.h"
 #include "nv2a_vk_texture_set_memo.h"
 #include "nv2a_vk_texture_hash_memo.h"
 #if defined(AMPED_SETTINGS_EXPERIMENT)
@@ -637,11 +638,27 @@ static VkCommandBuffer cb_new(void)
     return cb;
 }
 
+#ifdef AMPED_TEMPORAL_SDK
+static void temporal_prime_pipelines(void);
+#endif
+
 static void ensure_cmd(void)
 {
     if (!s_cmd) {
         s_cmd = cb_new();
         s_dyn_valid = 0;
+#ifdef AMPED_TEMPORAL_SDK
+        /* First game command buffer, after the optional startup animation.
+         * No synthetic input, motion, history or feature evaluation. */
+        static int checked_dlaa;
+        if (s_cmd && !checked_dlaa) {
+            checked_dlaa=1;
+            uint32_t w=0,h=0;
+            nv2a_host_size_x2(640,480,nv2a_host_render_scale_x2(),s_max_dim,&w,&h);
+            nvk_temporal_sdk_prepare_dlaa(s_cmd,w,h);
+            temporal_prime_pipelines();
+        }
+#endif
         if (s_cmd)
             texup_cmd_begin(s_cmd);   /* BO-245: the frame's GPU time */
         if (s_vf && s_vf_qp && s_cmd && s_vf->nts < VF_TS) {
@@ -957,6 +974,7 @@ struct DepthTarget {
     int              amped_readback; /* opt-in D32 depth transfer is supported */
     uint64_t         pass_flip;  /* vk_frame: s_presents + 1 at its last pass */
     struct nvk_image amped_snapshot; /* separate sampled depth image */
+    VkImageView alpine_depth;       /* depth-only alias for a sampleable live attachment */
     uint64_t         amped_write_flip, amped_write_gen, amped_copy_gen;
 };
 
@@ -1026,18 +1044,44 @@ static void temporal_private_gpu_cleanup(int idle)
 #endif
 }
 
+/* Independent preview switches, read once on the render thread. */
+static struct { int pines, mips, shadow, powder, sampler, edges, snow, drifts, rime, treeline, shutter, frost_fade, snow_pine; } s_preview;
+static int preview_flag(const char *name)
+{
+    const char *value = getenv(name);
+    return value && !strcmp(value, "1");
+}
+
+/* A managed preset is authoritative. Only unmodded developer builds
+ * consult the old individual switches for comparison runs. */
+enum { ALPINE_LIGHT = 1, ALPINE_SLOPES = 2, ALPINE_MATERIALS = 4 };
+extern unsigned amped_alpine_groups(void);
+static int alpine_option(unsigned group, const char *probe)
+{
+    unsigned enabled = amped_alpine_groups();
+    return enabled ? (enabled & group) != 0 : preview_flag(probe);
+}
+
+static void foliage_cleanup(int idle);
+static void drs_cleanup(int idle);
+
 static void amped_diagnostic_idle_cleanup(int idle)
 {
     scene_stream_cleanup(idle);
     temporal_private_gpu_cleanup(idle);
+    foliage_cleanup(idle);
+    drs_cleanup(idle);
     rail_mesh_cleanup(idle);
     int i;
     nvk_texture_hash_memo_clear(&s_tex_hash_memo);
     if (idle) {
         nvk_image_free(&s_depth_only_rt.im);
         nvk_buffer_free(&s_amped_depth_rb);
-        for (i = 0; i < DT_MAX; ++i)
+        for (i = 0; i < DT_MAX; ++i) {
+            if (s_dt[i].alpine_depth) vkDestroyImageView(s_dev,s_dt[i].alpine_depth,NULL);
+            s_dt[i].alpine_depth=VK_NULL_HANDLE;
             nvk_image_free(&s_dt[i].amped_snapshot);
+        }
     } else {
         memset(&s_depth_only_rt.im, 0, sizeof s_depth_only_rt.im);
         memset(&s_amped_depth_rb, 0, sizeof s_amped_depth_rb);
@@ -1121,6 +1165,7 @@ static int amped_depth_probe_match(uint32_t zeta)
 
 #include "nv2a_temporal_scene.inc"
 #include "nv2a_temporal_motion_probe.inc"
+#include "nv2a_dynamic_resolution.inc"
 
 static int wb_always(void)
 {
@@ -1214,7 +1259,7 @@ static DepthTarget *depth_target(uint32_t w, uint32_t h)
                 s_rt[i].dt = NULL;
         if (s_depth_only_rt.dt == e)
             s_depth_only_rt.dt = NULL;
-        garbage_push(&e->im, VK_NULL_HANDLE, NULL);
+        garbage_push(&e->im, e->alpine_depth, NULL);
         if (e->amped_snapshot.img)
             garbage_push(&e->amped_snapshot, VK_NULL_HANDLE, NULL);
         memset(e, 0, sizeof *e);
@@ -1243,10 +1288,37 @@ static DepthTarget *depth_target(uint32_t w, uint32_t h)
             (fprintf)(stderr, "[AMPED_DEPTH_PROBE] unsupported D32S8 attachment+transfer usage\n");
         }
     }
-    if (!nvk_image_new(&e->im, C->depth_format, e->hw, e->hh, 1,
-                       depth_usage,
-                       VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))
-        return NULL;
+#ifdef AMPED_TEMPORAL_SDK
+    /* A sampleable depth target avoids a D32S8 copy. Keep the existing
+     * transfer fallback when the selected device cannot combine the uses. */
+    if (probe_transfer && zeta == 0x0061C000u && (nv2a_host_world_fx() & NV2A_WORLD_LIGHT_MASK)
+        && alpine_option(ALPINE_LIGHT,"AMPED_TEST_ALPINE_DIRECT_DEPTH")) {
+        VkImageFormatProperties props;
+        VkImageUsageFlags sampled=depth_usage|VK_IMAGE_USAGE_SAMPLED_BIT;
+        PFN_vkGetPhysicalDeviceImageFormatProperties query =
+            (PFN_vkGetPhysicalDeviceImageFormatProperties)vkGetInstanceProcAddr(
+                C->inst,"vkGetPhysicalDeviceImageFormatProperties");
+        if (query && query(C->phys,C->depth_format,VK_IMAGE_TYPE_2D,VK_IMAGE_TILING_OPTIMAL,
+                sampled,0,&props)==VK_SUCCESS && e->hw<=props.maxExtent.width && e->hh<=props.maxExtent.height
+                && (props.sampleCounts&VK_SAMPLE_COUNT_1_BIT))
+            depth_usage=sampled;
+    }
+#endif
+    VkImageAspectFlags depth_aspects = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+    if (!nvk_image_new(&e->im, C->depth_format, e->hw, e->hh, 1, depth_usage, depth_aspects)) {
+        if (!(depth_usage & VK_IMAGE_USAGE_SAMPLED_BIT)) return NULL;
+        depth_usage &= ~VK_IMAGE_USAGE_SAMPLED_BIT;
+        if (!nvk_image_new(&e->im,C->depth_format,e->hw,e->hh,1,depth_usage,depth_aspects)) return NULL;
+        (fprintf)(stderr,"[ALPINE] sampleable depth unavailable, using a copy\n");
+    }
+    if (depth_usage & VK_IMAGE_USAGE_SAMPLED_BIT) {
+        VkImageViewCreateInfo vi={.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+            .image=e->im.img,.viewType=VK_IMAGE_VIEW_TYPE_2D,.format=e->im.format,
+            .subresourceRange={VK_IMAGE_ASPECT_DEPTH_BIT,0,1,0,1}};
+        if (vkCreateImageView(s_dev,&vi,NULL,&e->alpine_depth)!=VK_SUCCESS)
+            e->alpine_depth=VK_NULL_HANDLE;
+        else nvk_core_set_diagnostic_idle_cleanup(amped_diagnostic_idle_cleanup);
+    }
     e->amped_readback = probe_transfer;
     e->zeta = zeta;
     e->w = w;
@@ -2011,8 +2083,10 @@ static void vk_on_zclear(uint32_t param)
     if (param & 1u)
         s_zclears++;
     zpend_flush();
-    if (param & 1u)
+    if (param & 1u) {
+        if (s_drs.source && dt->zeta == 0x0061C000u) drs_resolve(rt);
         scene_depth_before_clear(rt, dt);
+    }
     if (param & 0xF0) {
         /* on_clear follows for the same CLEAR_SURFACE and opens the pass. */
         rt->dt = dt;
@@ -2217,6 +2291,7 @@ static VsEntry s_vs[VS_MAX];
 #define PC_FS_BASIC 2ull
 #define PC_VS_OCC_FF 3ull     /* opt-in fixed-function visibility proxy */
 static nv2a_pcache *s_pcf;
+static pthread_mutex_t s_pcf_mu = PTHREAD_MUTEX_INITIALIZER;   /* s_pcf itself */
 static void pc_put(uint32_t type, const void *data, uint32_t len);
 static void pc_warm_begin(int first);
 
@@ -2462,7 +2537,8 @@ static int amped_hd_pack_loaded(void);
 
 /* As Metal's fs_select: the combiners when programmed, else fs_basic; only
  * 2D textures are bound, so every sampling mode goes to the combiners as 2D. */
-static VkShaderModule fs_select(const struct nv2a_pb_vsh *v, uint32_t shadow_mask, int powder)
+static VkShaderModule fs_select(const struct nv2a_pb_vsh *v, uint32_t shadow_mask, int powder,
+                                int projected_pine, int filter_shadow, int snow, int wake)
 {
     static char glsl[65536];
     /* The registers a module was chosen for, 64 of them by a hash of the
@@ -2479,17 +2555,24 @@ static VkShaderModule fs_select(const struct nv2a_pb_vsh *v, uint32_t shadow_mas
         return s_fs_basic;
     for (n = 0; n < 4; n++) {
         uint32_t m = (uint32_t)s_stage[n].mode;
-        if (s_stage[n].raw_mode == 5)
+        if (projected_pine && n == 1)
+            m = AMPED_TEXMODE_PINE;
+        else if (s_stage[n].raw_mode == 5)
             m = 5;
         else if (m == 3 && s_stage[n].cube)
             m = 3;          /* CUBEMAP: a samplerCube (cube_bind) */
         else if ((m == 6 || m == 7) && n > 0)
             ;               /* BUMPENVMAP(_LUM): offset by the previous stage */
         else if (m && m != 4) m = 1;
+        if (snow && n == 2 && m == 1)
+            m = s_preview.drifts ? AMPED_TEXMODE_WIND_SNOW : AMPED_TEXMODE_SNOW;
         modes |= m << (5 * n);
-        if (m == 1 || m == 6 || m == 7)
+        if (m == 1 || m == 6 || m == 7 || m == AMPED_TEXMODE_SNOW || m == AMPED_TEXMODE_WIND_SNOW)
             signs |= (uint32_t)nv2a_tex_signed_mask(s_stage[n].filter) << (4 * n);
     }
+    if (s_preview.rime && projected_pine && (modes & 31u) == 1 && !s_hdr && amped_hd_pack_loaded())
+        modes = (modes & ~31u) | (s_preview.snow_pine ? AMPED_TEXMODE_SNOW_PINE :
+                                  s_preview.frost_fade ? AMPED_TEXMODE_RIME_FADE : AMPED_TEXMODE_RIME);
     memcpy(key, v->rc_cicw, 32);
     memcpy(key + 8, v->rc_aicw, 32);
     memcpy(key + 16, v->rc_cocw, 32);
@@ -2499,12 +2582,14 @@ static VkShaderModule fs_select(const struct nv2a_pb_vsh *v, uint32_t shadow_mas
     key[34] = v->rc_fcw1;
     const int hd_powder = powder && amped_hd_pack_loaded();
     key[35] = modes | (powder ? 0x80000000u : 0u) | (hd_powder ? 0x40000000u : 0u);
+    if (hd_powder && s_preview.powder) key[35] |= 0x20000000u;
+    if (wake) key[35] |= 0x10000000u;
     key[36] = signs;
     key[37] = v->shader_ctl & 0x00FF0000u;  /* stage 2 and 3 input stages */
     key[38] = v->clip_plane_mode | (nv2a_alpha_kill_mask(s_stage, nv2a_pb_gpu_state()->flips) << 16);
     key[39] = (uint32_t)s_hdr;
     key[40] = shadow_mask;
-    key[41] = shadow_mask ? v->shadow_depth_func : 0;
+    key[41] = shadow_mask ? (v->shadow_depth_func | (filter_shadow ? 128u : 0u)) : 0;
     for (n = 0; n < 42; n++)
         kh = (kh ^ key[n]) * 16777619u;
     kh = (kh ^ (kh >> 15)) & 63u;
@@ -2516,7 +2601,9 @@ static VkShaderModule fs_select(const struct nv2a_pb_vsh *v, uint32_t shadow_mas
                              v->rc_ctl, v->rc_fcw0, v->rc_fcw1, modes, &st);
     st.fog_input = 1;
     st.amped_shadow_mask = shadow_mask;
-    st.amped_shadow_func = shadow_mask ? v->shadow_depth_func : 0;
+    st.amped_shadow_func = (uint8_t)key[41];
+    st.amped_powder_detail = wake ? AMPED_POWDER_WAKE :
+                             (hd_powder && s_preview.powder ? AMPED_POWDER_RIM : 0);
     for (n = 0; n < 4; n++) {
         st.tex_signed[n] = (uint8_t)((signs >> (4 * n)) & 0xFu);
         st.clip_mode[n] = (uint8_t)((v->clip_plane_mode >> (4 * n)) & 0xFu);
@@ -2896,7 +2983,7 @@ typedef struct {
     uint8_t          ui;            /* a 2D draw has bound it (nv2a_texscale.h); stays */
     uint8_t          scale;         /* the factor wanted when it was uploaded: 0, 2, 4 */
     uint8_t          salgo;         /* and the scaler */
-    uint8_t          hd_levels;
+    uint8_t          hd_levels, hd_snow, hd_bough;
     uint8_t          up_scale;      /* the factor the image has (0 where the scaler refused) */
     uint8_t          use;           /* RECOMP_DEBUG=ui_scale_log: the kinds of draw seen */
     uint8_t          pend;          /* its scaled picture is being made (nv2a_texscale_get) */
@@ -3132,6 +3219,8 @@ static struct {
     int logged;
 } s_hd_entries[AMPED_HD_MAX_ENTRIES];
 static unsigned s_hd_count, s_hd_levels;
+static int s_hd_snow, s_bind_snow;
+static uint8_t s_hd_bough, s_bind_bough;
 
 static int amped_hd_pack_loaded(void) { return s_hd_count != 0; }
 static uint8_t *s_hd_data;
@@ -3248,18 +3337,48 @@ invalid:
     (fprintf)(stderr, "[AMPED_HD] invalid or unavailable pack, using original textures\n");
 }
 
+static int s_hd_checked;
+
+static void amped_hd_prepare(void)
+{
+    const char *dir = recomp_exe_dir();
+    char path[2048];
+    if (!dir) return;
+    int n = snprintf(path, sizeof path, "%s/snow-summit-visible.ahd", dir);
+    if (n > 0 && (size_t)n < sizeof path) amped_hd_load(path);
+}
+
+/* Called once at settings initialization, before Vulkan starts. The same
+ * validated archive stays resident for uploads. No dependency on file size. */
+int amped_alpine_materials_ready(int keep_base_hd)
+{
+    int snow = 0, pine = 0;
+    if (!s_hd_checked) {
+        s_hd_checked = 1;
+        amped_hd_prepare();
+    }
+    for (unsigned i = 0; i < s_hd_count; ++i) {
+        unsigned w = s_hd_entries[i].width, h = s_hd_entries[i].height;
+        unsigned fmt = s_hd_entries[i].format;
+        if (fmt == 0x0C && w == 256 && h == 256) snow = 1;
+        if (fmt == 0x0E && (w == 128 || w == 256) && h == 128) pine = 1;
+    }
+    if (snow && pine) return 1;
+    if (!keep_base_hd && s_hd_count) {
+        free(s_hd_data);
+        s_hd_data = NULL;
+        s_hd_count = 0;
+        memset(s_hd_entries,0,sizeof s_hd_entries);
+    }
+    return 0;
+}
+
 static int amped_hd_upload(const Stage *t, const uint8_t *bytes, struct nvk_image *out)
 {
-    static int loaded;
-    if (!loaded) {
+    if (!s_hd_checked) {
         extern int amped_hd_textures_enabled(void);
-        loaded = 1;
-        if (amped_hd_textures_enabled()) {
-            char path[2048];
-            int n = snprintf(path, sizeof path, "%s/snow-summit-visible.ahd", recomp_exe_dir());
-            if (n > 0 && (size_t)n < sizeof path)
-                amped_hd_load(path);
-        }
+        s_hd_checked = 1;
+        if (amped_hd_textures_enabled()) amped_hd_prepare();
     }
     if (!s_hd_count || t->dims != 2 || t->cube || stage_signed(t)
             || t->width > AMPED_HD_MAX_DIM || t->height > AMPED_HD_MAX_DIM)
@@ -3303,6 +3422,22 @@ static int amped_hd_upload(const Stage *t, const uint8_t *bytes, struct nvk_imag
             src += (size_t)lw * lh;
         }
         s_hd_levels = added;
+        /* Stable original BC1 keys for groomed tracks, packed snow and rough
+         * powder. HD archive order may change. Identify once per upload. */
+        if ((s_preview.mips || s_preview.snow) && w == 256 && h == 256 && t->color == 0x0C) {
+            uint32_t key = fnv(bytes, amped_hd_key_size(t->color, w, h));
+            s_hd_snow = key == 0x891b1912u || key == 0x4259a33bu || key == 0x55be7561u;
+        }
+        /* Identify original BC2 needle swatches once. The trunk, fences and
+         * existing snowy branches use the same format and stay untouched. */
+        if (s_preview.rime && h == 128 && (w == 128 || w == 256) && t->color == 0x0E) {
+            uint32_t key = fnv(bytes, amped_hd_key_size(t->color, w, h));
+            if (w == 256 && (key == 0xa56d33bau || key == 0x6852d10eu ||
+                             key == 0xffdf677cu || key == 0x24abf623u))
+                s_hd_bough = 1;
+            if (w == 128 && key == 0x796c138du)
+                s_hd_bough = 2;
+        }
         if (!s_hd_entries[i].logged) {
             s_hd_entries[i].logged = 1;
             (fprintf)(stderr, "[AMPED_HD] texture=%u %ux%u -> %ux%u added=%u original_mips=%u present=%llu\n",
@@ -3316,6 +3451,54 @@ failed:
     garbage_push(out, VK_NULL_HANDLE, NULL);
     memset(out, 0, sizeof *out);
     return 0;
+}
+
+/* The distant pine cards use the original BC2 data, even when a nearby
+ * needle material is replaced by the HD pack. Classify once at upload.
+ * The keys cover level zero only. No trunk, maple or bare-branch images. */
+static int alpine_far_pine(const Stage *t, const uint8_t *bytes)
+{
+    const unsigned w=t->width, h=t->height;
+    if (t->color!=0x0e || t->dims!=2 || t->cube || stage_signed(t) ||
+        (w!=64 && w!=128 && w!=256) || (h!=128 && h!=256)) return 0;
+    switch (fnv(bytes,amped_hd_key_size(t->color,w,h))) {
+    case 0xa29cf2f9u: return w==128 && h==256; /* df20m_f.xpr */
+    case 0x4351a08du: return w==128 && h==256; /* hsb_pine_20m_f.xpr */
+    case 0x5c873411u: return w==128 && h==256; /* m7p_f.xpr */
+    case 0x4789538au: return w==128 && h==256; /* p_30mf.xpr */
+    case 0xf503d0fdu: return w==64 && h==256; /* p10_f.xpr */
+    case 0xeb185f0au: return w==128 && h==256; /* p11_f.xpr */
+    case 0x976c01d6u: return w==64 && h==256; /* p15_f.xpr */
+    case 0xc2b86bffu: return w==128 && h==256; /* p17_f.xpr */
+    case 0x308a7806u: return w==128 && h==256; /* p20_f.xpr */
+    case 0x62011588u: return w==64 && h==256; /* p25_f.xpr */
+    case 0xe94b4be1u: return w==64 && h==256; /* p33_f.xpr */
+    case 0x84eb402bu: return w==64 && h==256; /* p40_f.xpr */
+    case 0xb54101f5u: return w==64 && h==256; /* p50_f.xpr */
+    case 0x94e01cc0u: return w==64 && h==256; /* p7_f.xpr */
+    case 0xce821762u: return w==128 && h==256; /* pp15_f.xpr */
+    case 0xc39aba58u: return w==128 && h==256; /* pp20_f.xpr */
+    case 0x9d8f3a4fu: return w==128 && h==256; /* pp25_f.xpr */
+    case 0xebc011f1u: return w==128 && h==256; /* pp25_f.xpr */
+    case 0xd6be14bdu: return w==128 && h==256; /* pp30_f.xpr */
+    case 0x2ca77301u: return w==64 && h==256; /* pp35_f.xpr */
+    case 0xb409401du: return w==64 && h==256; /* pp45m_f.xpr */
+    case 0xcd83cae4u: return w==128 && h==256; /* sbp_10m_f.xpr */
+    case 0xb5e50de7u: return w==128 && h==256; /* sbp_11mf.xpr */
+    case 0x0f600e32u: return w==128 && h==256; /* sbp_15mf.xpr */
+    case 0x329a101du: return w==128 && h==256; /* sbp_17mf.xpr */
+    case 0x751ef444u: return w==128 && h==256; /* sbp_25mf.xpr */
+    case 0x7360245fu: /* sbp_40mf.xpr, the nearby model has snow on its boughs */
+        return w==128 && h==256 ? (s_preview.snow_pine ? 2 : 1) : 0;
+    case 0xc632f85cu: return w==64 && h==256; /* sps10mf.xpr */
+    case 0xf052ecdfu: return w==64 && h==256; /* sps11mf.xpr */
+    case 0xf5937edfu: return w==64 && h==256; /* sps15mf.xpr */
+    case 0x7cc5b1a1u: return w==64 && h==256; /* sps17mf.xpr */
+    case 0x2acef3d8u: return w==64 && h==256; /* sps20mf.xpr */
+    case 0x5ca3dcfbu: return w==64 && h==256; /* sps25mf.xpr */
+    case 0xd1f85418u: return w==64 && h==256; /* sps40mf.xpr */
+    default: return 0;
+    }
 }
 
 static int tex_upload(const Stage *t, unsigned scale, int algo, uint32_t cut,
@@ -3359,10 +3542,16 @@ static int tex_upload(const Stage *t, unsigned scale, int algo, uint32_t cut,
     s_bind_scale = 0;
     s_up_pend = 0;
     s_hd_levels = 0;
+    s_hd_snow = 0;
+    s_hd_bough = 0;
     if (!scale && !s_tex_rep && amped_hd_upload(t, mem + t->offset, out)) {
         s_tex_uploads++;
         s_sn.uploads++;
         return 1;
+    }
+    if (s_preview.treeline && !scale && !s_tex_rep && amped_hd_pack_loaded()) {
+        int far_kind = alpine_far_pine(t, mem+t->offset);
+        if (far_kind) s_hd_bough = far_kind == 2 ? 4 : 3;
     }
     if (scale && tex_upload_scaled(t, scale, algo, out)) {
         s_bind_scale = scale;
@@ -4823,7 +5012,7 @@ static void texup_flip(void)
     uint64_t tl0 = 0, tl1;
 
     nv2a_texup_ctl(s_presents);
-    s_tu_timing = algo != 0 || xbox_FrametimeOn();
+    s_tu_timing = algo != 0 || s_drs.policy.target || xbox_FrametimeOn();
     last_ns = now;
     if (s_tq) {
         uint64_t done = serial_done();
@@ -4847,6 +5036,7 @@ static void texup_flip(void)
             s_tq_chunk_serial[i] = 0;
         }
     }
+    drs_feedback(gpu_ms);
     xbox_FrametimeGpu(gpu_ms, tu_ms, s_tu_last_pred);
     if (!s_tu_inited) {
         last_uploads = s_tex_uploads;
@@ -5122,6 +5312,8 @@ static VkImageView tex_bind(const Stage *t)
     int algo;
 
     s_bind_tu = 0;
+    s_bind_snow = 0;
+    s_bind_bough = 0;
     s_bind_scale = 0;
     s_bind_zbias = 0.0f;
     s_bind_hgain = NULL;
@@ -5252,6 +5444,8 @@ static VkImageView tex_bind(const Stage *t)
                 e->salgo = (uint8_t)algo;
                 e->up_scale = (uint8_t)s_bind_scale;
                 e->hd_levels = (uint8_t)s_hd_levels;
+                e->hd_snow = (uint8_t)s_hd_snow;
+                e->hd_bough = s_hd_bough;
                 e->pend = (uint8_t)s_up_pend;
                 e->skey = s_up_key;
                 e->pgen = g->flips;
@@ -5275,6 +5469,8 @@ static VkImageView tex_bind(const Stage *t)
         e->salgo = (uint8_t)algo;
         e->up_scale = (uint8_t)s_bind_scale;
         e->hd_levels = (uint8_t)s_hd_levels;
+        e->hd_snow = (uint8_t)s_hd_snow;
+        e->hd_bough = s_hd_bough;
         e->pend = (uint8_t)s_up_pend;
         e->skey = s_up_key;
         e->pgen = g->flips;
@@ -5312,6 +5508,8 @@ static VkImageView tex_bind(const Stage *t)
      * slot still out). */
     if (!e->hd_levels && (nv2a_texup_algo() || e->tu_slot))
         texup_bind(e, t, mem);
+    s_bind_snow = e->hd_snow;
+    s_bind_bough = e->hd_bough;
     s_bind_tu = e->hd_levels ? -(int)e->hd_levels : e->tu_add;
     /* Its scaled picture was being made: asked for once a flip, swapped in
      * when it is there (as Metal). The old image goes when the frames that
@@ -5451,8 +5649,21 @@ static VkSampler sampler(const Stage *t, unsigned scale, int add, int force_poin
     /* An enlarged single-level texture clamps to its disc mip. A mip chain
      * with the same guest filter settings can sample farther down. */
     key |= (uint64_t)(add && t->levels == 1) << 49;
+    /* Store indices, never handles. Replacements can only cause a miss. */
+    static unsigned char hint[256];
+    unsigned slot = 0;
+    if (s_preview.sampler) {
+        slot = (unsigned)((key * UINT64_C(11400714819323198485)) >> 56);
+        i = hint[slot];
+        if (i < s_smp_n && s_smp[i].key == key) {
+            AMPED_SAMPLER_OBSERVE(0);
+            AMPED_SAMPLER_ACTUAL(aniso, 0);
+            return s_smp[i].s;
+        }
+    }
     for (i = 0; i < s_smp_n; i++)
         if (s_smp[i].key == key) {
+            if (s_preview.sampler) hint[slot] = (unsigned char)i;
             AMPED_SAMPLER_OBSERVE(0);
             AMPED_SAMPLER_ACTUAL(amped_sampler_level_from_key(s_smp[i].key), 0);
             return s_smp[i].s;
@@ -5497,6 +5708,7 @@ static VkSampler sampler(const Stage *t, unsigned scale, int add, int force_poin
         }
         vkDestroySampler(s_dev, s_smp[i].s, NULL);
     }
+    if (s_preview.sampler) hint[slot] = (unsigned char)i;
     s_smp[i].key = key;
     s_smp[i].s = st;
     AMPED_SAMPLER_OBSERVE(1);
@@ -5937,6 +6149,42 @@ static VkImageView cube_bind(const Stage *t)
     e->used = ++s_cube_clock;
     return e->im.view;
 }
+
+#include "nv2a_pine_volume.inc"
+/* Snow UV scale can jump between neighbouring mesh patches. Use the actual
+ * jittered raster transform, with clip W from interpolation, to put grain on
+ * one continuous horizontal plane. The camera function already accepts both
+ * surveyed snow shaders. Only unused z/w lanes travel to the fragment stage.
+ * Key the inverse on the full transform, not on the draw order or address. */
+static void snow_plane(const struct nv2a_pb_vsh *v, const struct nv2a_vp_consts *vc,
+                       float scale[4][4], unsigned w, unsigned h)
+{
+    double m[16];
+    if (!w || !h || !nvk_temporal_camera_clip(&v->c[96][0], v->c[58], v->c[59], vc->c, 1, m)) return;
+    static double prior[16];
+    static unsigned width, height;
+    static float plane[4][2];
+    if (w!=width || h!=height || memcmp(prior, m, sizeof m)) {
+        /* Recover world.xz from (clip.x, clip.y, clip.w, 1). */
+        const double eye[16]={m[0],m[1],m[3],0, m[4],m[5],m[7],0,
+                              m[8],m[9],m[11],0, m[12],m[13],m[15],1};
+        double inv[16];
+        if (!nvk_temporal_inverse(eye,inv)) return;
+        for (int i=0;i<2;++i) {
+            const int j=i*2;
+            const double frequency=1.0/8.0;
+            /* Keep four complete 8 m grain tiles for the longer wind pattern. */
+            plane[0][i]=(float)fmod(inv[12+j]*frequency,s_preview.drifts ? 4.0 : 1.0);
+            plane[1][i]=(float)(inv[j]*frequency*2.0/w);
+            plane[2][i]=(float)(inv[4+j]*frequency*2.0/h);
+            plane[3][i]=(float)((inv[8+j]-inv[j]-inv[4+j])*frequency);
+        }
+        memcpy(prior,m,sizeof m);
+        width=w; height=h;
+    }
+    for (unsigned i=0;i<4;++i) memcpy(&scale[i][2],plane[i],sizeof plane[i]);
+}
+
 
 /* ---- descriptor sets --------------------------------------------------------- */
 
@@ -7340,6 +7588,7 @@ static RailMesh rail_meshes[] = {
      .original_vertex_bytes=sizeof mesh_2_original_vertices,
      .vertex_bytes=sizeof mesh_2_vertices, .index_bytes=sizeof mesh_2_indices},
 };
+static _Alignas(16) float spray_scratch[256 * 12];
 static _Alignas(16) float rail_mesh_scratch[2640];
 static uint32_t rail_mesh_count_mask(uint32_t count)
 {
@@ -7519,11 +7768,13 @@ static void vk_on_draw(const struct nv2a_pb_draw *d)
     int draw_capture = 0;
     int occ_ff = 0;
     uint32_t trial_shader = 0;
+    int powder_fade = 0, spray_strip = 0;
     int use_s = v->stencil_enable && ((g->format >> 4) & 0xF) == 2;
     int use_z = v->depth_enable || use_s;
     VkImageView sview[4];
     VkImageView shadow_view[4] = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
     uint32_t shadow_mask = 0;
+    VkImageView pine = VK_NULL_HANDLE;
     int powder = 0;
     VkSampler   ssmp[4];
 #if defined(AMPED_SETTINGS_EXPERIMENT)
@@ -7835,16 +8086,45 @@ static void vk_on_draw(const struct nv2a_pb_draw *d)
     }
     powder = !s_occ_q && !shadow_mask && trial_shader == 0x1cd0b088u
         && rt->w == 640 && rt->h == 480 && board_powder(d, g, v);
-    fmod = fs_select(v, shadow_mask, powder);
+    if (s_preview.pines && !s_hdr && !shadow_mask && !s_occ_q && !use_s &&
+            !g->color_keep && rt->w == 640 && rt->h == 480 &&
+            (trial_shader == 0x3e9fbdbfu || trial_shader == 0xe420c140u ||
+             (s_preview.rime && trial_shader == 0x1134fc64u && amped_hd_pack_loaded() &&
+              ((nv2a_host_world_fx() & NV2A_WORLD_LIGHT_MASK) >> NV2A_WORLD_LIGHT_SHIFT) >= NV2A_WORLD_LIGHT_HIGH)))
+        pine = foliage_bind(v, g->flips);
+    const int filter_shadow = s_preview.shadow && shadow_mask == 2 && v->shadow_depth_func == 4 &&
+        trial_shader == 0x960fd6ceu && s_stage[1].offset == 0x80FD0600u &&
+        s_stage[1].width == 640 && s_stage[1].height == 480 && !s_hdr && !nv2a_texrep_hdr() &&
+        address_mode(s_stage[1].addr_u & 15) == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE &&
+        address_mode(s_stage[1].addr_v & 15) == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    const int snow = s_preview.snow && alpine_camera_shader(trial_shader) && !s_hdr && !s_occ_q &&
+        !use_s && !g->color_keep && rt->w == 640 && rt->h == 480 && amped_hd_pack_loaded() &&
+        ((nv2a_host_world_fx() & NV2A_WORLD_LIGHT_MASK) >> NV2A_WORLD_LIGHT_SHIFT) >= NV2A_WORLD_LIGHT_HIGH;
+    fmod = fs_select(v, shadow_mask, powder, pine != VK_NULL_HANDLE, filter_shadow, snow, 0);
+    if ((pine || filter_shadow || snow) && fmod == s_fs_basic) {
+        pine = VK_NULL_HANDLE;
+        fmod = fs_select(v, shadow_mask, powder, 0, 0, 0, 0);
+        static int failed;
+        if (!failed++) (fprintf)(stderr, "[VISUAL] shader fallback\n");
+    } else if (pine || filter_shadow || (powder && s_preview.powder && amped_hd_pack_loaded())) {
+        static unsigned seen;
+        unsigned bit = pine ? (trial_shader == 0x1134fc64u ? 16u :
+                               trial_shader == 0x3e9fbdbfu ? 1u : 2u) : filter_shadow ? 4u : 8u;
+        if (!(seen & bit)) {
+            seen |= bit;
+            (fprintf)(stderr, "[VISUAL] %s shader=%08x\n",
+                pine ? "pine" : filter_shadow ? "contact" : "powder", trial_shader);
+        }
+    }
     if (powder && fmod == s_fs_basic) {
         powder = 0;
-        fmod = fs_select(v, shadow_mask, 0);
+        fmod = fs_select(v, shadow_mask, 0, 0, 0, 0, 0);
     }
     if (shadow_mask && fmod == s_fs_basic) {
         static int said;
         if (!said++) (fprintf)(stderr, "[AMPED_SHADOW] shader unavailable; using normal texture path\n");
         shadow_mask = 0;
-        fmod = fs_select(v, 0, 0);
+        fmod = fs_select(v, 0, 0, 0, 0, 0, 0);
     } else if (shadow_mask) {
         static unsigned said;
         if (said++ < 4)
@@ -7855,7 +8135,8 @@ static void vk_on_draw(const struct nv2a_pb_draw *d)
         /* Board spray is authored in guest pixels. Use the actual scene viewport
          * height, including temporal downsampling, to convert to raster pixels. */
         unsigned divisor = temporal_world_divisor(rt, rt->dt);
-        vc.c[11] = (float)(rt->hh / divisor) / (float)rt->h; /* spare fog_param.w */
+        unsigned spray_step = s_drs.policy.target ? drs_step(rt, rt->dt) : 16;
+        vc.c[11] = (float)(rt->hh / divisor * spray_step / 16) / (float)rt->h; /* spare fog_param.w */
         vc.c[6] = C->props.limits.pointSizeRange[1];
         vc.c[7] = amped_hd_pack_loaded() ? 1.0f : 0.0f; /* vp_off.w is otherwise zero. */
         static uint64_t last = UINT64_MAX;
@@ -7903,6 +8184,8 @@ static void vk_on_draw(const struct nv2a_pb_draw *d)
                     pc.b.tex_scale[k][0] = 1.0f / (float)t->width;
                     pc.b.tex_scale[k][1] = 1.0f / (float)t->height;
                 }
+            } else if (k == 1 && pine) {
+                sview[k] = pine;
             } else if (t->mode == 3 && t->cube && fmod != s_fs_basic) {   /* samplerCube */
                 sview[k] = cube_bind(t);
             } else if ((t->mode == 3 || !stage_signed(t))
@@ -7914,6 +8197,76 @@ static void vk_on_draw(const struct nv2a_pb_draw *d)
                 s_rtt_binds++;
             } else {
                 sview[k] = AMPED_TEX_BIND(t);
+                if (s_preview.rime && k == 0 && pine && s_bind_bough &&
+                    (s_bind_tu < 0 || (s_bind_bough >= 3 && !s_bind_tu)) &&
+                    ((nv2a_host_world_fx() & NV2A_WORLD_LIGHT_MASK) >> NV2A_WORLD_LIGHT_SHIFT) >= NV2A_WORLD_LIGHT_HIGH) {
+                    static unsigned noted;
+                    unsigned program = trial_shader == 0x1134fc64u ? 2 : trial_shader == 0xe420c140u ? 1 : 0;
+                    unsigned bit = 1u << (4*program + s_bind_bough - 1);
+                    pc.b.tex_scale[0][2] = s_bind_bough == 1 ? 1.f / t->width :
+                                          s_bind_bough == 4 ? -2.f :
+                                          (s_preview.frost_fade && s_bind_bough == 3 ? -1.f : 0.f);
+                    pc.b.tex_scale[0][3] = 1.f / t->height;
+                    if (!(noted & bit)) {
+                        noted |= bit;
+                        (fprintf)(stderr, "[VISUAL] rime active shape=%d shader=%08x fade=%d\n",
+                                  (int)s_bind_bough, trial_shader, s_preview.frost_fade);
+                    }
+                }
+                /* The translucent board wake writes depth even where it has
+                 * faded away. Lighting would shade the air and snow as solid
+                 * wedges. Keep depth testing and the ground tracks intact. */
+                if (k == 0 && trial_shader == 0xe566d7d5u && d->prim == 5 &&
+                    v->depth_enable && v->depth_mask && g->blend_enable && v->atest_enable &&
+                    !s_occ_q && !use_s && !g->color_keep && rt->w == 640 && rt->h == 480 &&
+                    t->color == 6 && t->width == 128 && t->height == 128 && t->levels == 1 &&
+                    !t->cube && t->dims == 2 && (nv2a_host_world_fx() & NV2A_WORLD_LIGHT_MASK)) {
+                    unsigned hint = s_tc_hint[tc_hint_key(t)];
+                    const TexEntry *entry = hint ? &s_tc[hint - 1] : NULL;
+                    if (entry && tc_match(entry, t) && entry->im.view == sview[k]) {
+                        const int wake = entry->hash == UINT64_C(0x342f8ef1487aeff3); /* fadediag */
+                        const int spray = entry->hash == UINT64_C(0xb562248d1f7aeff3); /* spray7 */
+                        powder_fade = wake || spray || entry->hash == UINT64_C(0x1ee72d7f317aeff3); /* splash01 */
+                        spray_strip = spray && s_preview.powder && amped_hd_pack_loaded() && !s_hdr && !shadow_mask;
+                        /* Only the resolved texture identifies the wake. Keep the
+                         * original module if the optional variant is unavailable. */
+                        if (wake && s_preview.powder && !s_hdr && !shadow_mask &&
+                            t->mode == 1 && fmod != s_fs_basic && g->blend_sfactor == 0x302 &&
+                            g->blend_dfactor == 0x303 && amped_hd_pack_loaded()) {
+                            VkShaderModule soft = fs_select(v, 0, 0, 0, 0, 0, 1);
+                            if (soft != s_fs_basic) fmod = soft;
+                        }
+                    }
+                }
+                if (snow && k == 2 && s_bind_snow && s_bind_tu < 0 && t->levels > 1) {
+                    static int noted;
+                    if (!noted) {
+                        (fprintf)(stderr, "[VISUAL] snow surface stage=2 shader=%08x\n", trial_shader);
+                        if (s_preview.drifts)
+                            (fprintf)(stderr, "[VISUAL] wind relief active\n");
+                        noted = 1;
+                    }
+                    unsigned divisor=temporal_world_divisor(rt,rt->dt);
+                    snow_plane(v,&vc,pc.b.tex_scale,rt->hw/divisor,rt->hh/divisor);
+                }
+                /* Reduce shimmer at oblique angles on the HD snow and pine
+                 * cutouts. Respect point-filtered surfaces and the HUD. */
+                if (s_preview.mips && s_bind_tu < 0 && t->levels > 1 && !s_occ_q && !use_s &&
+                        rt->w == 640 && rt->h == 480 && !g->color_keep &&
+                        nv2a_tex_filter_mip(t->filter) == 2 && nv2a_tex_filter_linear(t->filter, 0)) {
+                    const int tree = k == 0 && t->color == 0x0E &&
+                        (trial_shader == 0x3e9fbdbfu || trial_shader == 0xe420c140u);
+                    if (tree || s_bind_snow) {
+                        static unsigned seen;
+                        unsigned bit = tree ? 1u : 2u;
+                        if (!(seen & bit)) {
+                            seen |= bit;
+                            (fprintf)(stderr, "[VISUAL] %s mip transition shader=%08x stage=%d bias=%.3f\n",
+                                      tree ? "pine" : "snow", trial_shader, k, pc.tex_bias[k]);
+                        }
+                        pc.tex_bias[k] = fminf(15.99f, pc.tex_bias[k] + (tree ? 0.25f : 0.125f));
+                    }
+                }
                 if (s_bind_scale || s_bind_tu) {
                     ssmp[k] = AMPED_TEX_SAMPLER(t, s_bind_scale, s_bind_tu, 0);
 #if defined(AMPED_SETTINGS_EXPERIMENT)
@@ -8023,7 +8376,10 @@ static void vk_on_draw(const struct nv2a_pb_draw *d)
             && s_occ_slot < 0 && !zb_split && !g->blend_enable
             ? rail_mesh_candidates(trial_shader, slot, nf4, count, nidx, idx) : 0;
     float *temporal_gather = d->program ? temporal_gather_target(rt,rt->dt,v,(size_t)vbytes,trial_shader) : NULL;
-    float *gathered = rail_candidate ? rail_mesh_scratch : temporal_gather ? temporal_gather : vf;
+    const int gather_spray = spray_strip && !rail_candidate && !temporal_gather &&
+        nf4 == 3 && slot[0] == 0 && slot[1] == 1 && slot[2] == 2 &&
+        count <= 256 && nidx <= 768 && nidx % 6 == 0 && vbytes <= sizeof spray_scratch;
+    float *gathered = gather_spray ? spray_scratch : rail_candidate ? rail_mesh_scratch : temporal_gather ? temporal_gather : vf;
     {
         uint64_t gt0 = amped_gather_trace_begin(), gt1;
         int fast_match = amped_gather_fast_on() &&
@@ -8072,7 +8428,10 @@ static void vk_on_draw(const struct nv2a_pb_draw *d)
             nv2a_vtx_gather(d, slot, nf4, lo, count, v->inl,
                             (const uint8_t *)xbox_GetMemoryOffset(), gathered);
         gt1 = amped_gather_trace_split(gt0);
-        if (rail_candidate) {
+        if (gather_spray) {
+            amped_unfold_spray(gathered, count, idx, nidx);
+            memcpy(vf, gathered, (size_t)vbytes);
+        } else if (rail_candidate) {
             rail = rail_mesh_for_vertices(rail_candidate, gathered);
             if (!rail)
                 memcpy(vf, gathered, (size_t)vbytes);
@@ -8114,6 +8473,14 @@ static void vk_on_draw(const struct nv2a_pb_draw *d)
             s_draws_skipped++;
             return;
         }
+        unsigned world_step = s_drs.policy.target ? drs_step(rt, s_enc_dt) : 16;
+        if (world_step < 16) {
+            unsigned x1 = sr.offset.x + sr.extent.width, y1 = sr.offset.y + sr.extent.height;
+            sr.offset.x = sr.offset.x * (int)world_step / 16;
+            sr.offset.y = sr.offset.y * (int)world_step / 16;
+            sr.extent.width = (x1 * world_step + 15) / 16 - sr.offset.x;
+            sr.extent.height = (y1 * world_step + 15) / 16 - sr.offset.y;
+        }
         unsigned temporal_divisor = temporal_world_divisor(rt, s_enc_dt);
         if (temporal_divisor > 1) {
             int32_t x1 = sr.offset.x + (int32_t)sr.extent.width;
@@ -8128,7 +8495,7 @@ static void vk_on_draw(const struct nv2a_pb_draw *d)
         /* Depth and stencil only with an attachment and when enabled; the
          * compare and op codes are in VkCompareOp / VkStencilOp order. */
         n.ztest = z ? VK_TRUE : VK_FALSE;
-        n.zwrite = z && v->depth_mask ? VK_TRUE : VK_FALSE;
+        n.zwrite = z && v->depth_mask && !powder_fade ? VK_TRUE : VK_FALSE;
         n.zcmp = z ? (VkCompareOp)nv2a_cmp_from_gl(v->depth_func) : VK_COMPARE_OP_ALWAYS;
         n.stest = st ? VK_TRUE : VK_FALSE;
         n.sop[0] = (VkStencilOp)nv2a_stencil_op_from_gl(v->stencil_op[0]);
@@ -8148,6 +8515,11 @@ static void vk_on_draw(const struct nv2a_pb_draw *d)
         n.vw = rt->hw / temporal_divisor;
         n.vh = rt->hh / temporal_divisor;
         n.slope /= temporal_divisor;
+        if (world_step < 16) {
+            n.vw = s_drs.width;
+            n.vh = s_drs.height;
+            n.slope *= world_step / 16.f;
+        }
         n.sr = sr;
         n.front = v->front_face != 0x900 ? VK_FRONT_FACE_COUNTER_CLOCKWISE
                                          : VK_FRONT_FACE_CLOCKWISE;
@@ -9827,7 +10199,6 @@ static VkPipelineCache pcache_load(void)
 
 /* ---- the key list and the pre-warm thread ---------------------------------------- */
 
-static pthread_mutex_t s_pcf_mu = PTHREAD_MUTEX_INITIALIZER;   /* s_pcf itself */
 static int      s_pc_rescan;            /* asked for while one ran */
 static uint64_t s_pc_warm[3], s_pc_warm_ns;
 static char     s_pc_path[1100], s_pc_ver[256];
@@ -10432,7 +10803,24 @@ static int init(void)
         /* The window made the device but takes no slots (readback). */
         s_win = 0;
     }
+    s_preview.edges = preview_flag("AMPED_TEST_FSR_EDGES");
+    const unsigned groups = amped_alpine_groups();
+    const int slopes = (groups & ALPINE_SLOPES) != 0;
+    s_preview.pines = slopes || preview_flag("AMPED_TEST_PINE_LIGHT");
+    s_preview.rime = s_preview.pines && alpine_option(ALPINE_SLOPES,"AMPED_TEST_ALPINE_RIME");
+    s_preview.treeline = s_preview.rime && alpine_option(ALPINE_SLOPES,"AMPED_TEST_ALPINE_TREELINE");
+    s_preview.shutter = alpine_option(ALPINE_MATERIALS,"AMPED_TEST_ALPINE_SHUTTER");
+    s_preview.frost_fade = s_preview.treeline && alpine_option(ALPINE_SLOPES,"AMPED_TEST_ALPINE_FROST_FADE");
+    s_preview.snow_pine = s_preview.frost_fade && alpine_option(ALPINE_SLOPES,"AMPED_TEST_ALPINE_SNOW_PINE");
+    s_preview.mips = slopes || preview_flag("AMPED_TEST_SLOPE_MIPS");
+    s_preview.snow = alpine_option(ALPINE_SLOPES,"AMPED_TEST_ALPINE_SNOW");
+    s_preview.drifts = s_preview.snow && alpine_option(ALPINE_MATERIALS,"AMPED_TEST_ALPINE_DRIFTS");
+    s_preview.shadow = slopes || preview_flag("AMPED_TEST_CONTACT");
+    s_preview.powder = (groups & ALPINE_MATERIALS) || preview_flag("AMPED_TEST_POWDER_RIM");
+    s_preview.sampler = preview_flag("AMPED_TEST_SAMPLER_CACHE");
     s_dev = C->dev;
+    drs_init();
+    if (s_drs.policy.target) tq_init();
     s_max_dim = C->props.limits.maxImageDimension2D;
     if (s_max_dim > 16384u)
         s_max_dim = 16384u;
@@ -10929,6 +11317,14 @@ static void vk_on_flip(uint32_t surface_offset, uint32_t pitch)
             s_vf->ready_done = s_done_serial >= s_next_serial - 1;
         }
         rt = present_target(surface_offset);
+        if (s_drs.source) {
+            /* No pre-HUD boundary: present a complete frame and stop scaling. */
+            ++s_drs.misses;
+            drs_resolve(rt);
+            s_drs.source = VK_NULL_HANDLE;
+            s_drs.policy.target = 0;
+            (fprintf)(stderr, "[DRS] missing scene boundary, returning to native\n");
+        }
         scene_depth_arm();
         if (s_amped_color_enabled && !s_amped_color_done && s_presents == s_amped_color_frame
                 && s_amped_color_draws) {

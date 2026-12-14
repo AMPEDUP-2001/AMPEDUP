@@ -104,6 +104,9 @@ static const char *const k_language[] = { "english", "japanese", "german", "fren
     { .key = (k), .type = (t), .flags = (f), .env = (e), \
       .min = (mn), .max = (mx), .builtin = (b), .step = (st) }
 static const char *const k_world_quality[] = {"off", "low", "medium", "high", NULL};
+static const char *const k_alpine[] = {"off", "low", "medium", "high", "flurries", "golden", "golden_snow", "aurora", "aurora_snow", "twilight", NULL};
+static const char *const k_alpine_detail[] = {"lighting", "slopes", "full", NULL};
+static const char *const k_dynamic_resolution[] = {"off", "30", "60", NULL};
 static const char *const k_temporal_rendering[] = {"off", "dlaa", "dlss", "fsr", NULL};
 
 static xs_setting s_set[XS_COUNT] = {
@@ -240,6 +243,13 @@ static xs_setting s_set[XS_COUNT] = {
     [XS_AMPED_MATCH_REFRESH] = SETTING("display.amped_match_refresh", XS_BOOL, XS_VIRTUAL, RENV_COUNT, NULL, NULL, 0, 1, 0),
     [XS_AMPED_WORLD_MOTION_BLUR] = SETTING("graphics.world_motion_blur", XS_CHOICE, XS_VIRTUAL, RENV_COUNT, k_world_quality, NULL, 0, 0, 0),
     [XS_AMPED_WORLD_DOF] = SETTING("graphics.depth_of_field", XS_INT, XS_VIRTUAL, RENV_COUNT, NULL, NULL, 0, 100, 0),
+    [XS_AMPED_DYNAMIC_RESOLUTION] = SETTING("graphics.dynamic_resolution", XS_CHOICE, XS_VIRTUAL | XS_RESTART, RENV_COUNT, k_dynamic_resolution, NULL, 0, 0, 0),
+    [XS_AMPED_SLOPE_DETAIL] = SETTING("graphics.slope_detail", XS_BOOL, XS_VIRTUAL | XS_RESTART, RENV_COUNT, NULL, NULL, 0, 1, 0),
+    [XS_AMPED_STARTUP_MOVIE] = SETTING("display.startup_movie", XS_BOOL, XS_VIRTUAL, RENV_COUNT, NULL, NULL, 0, 1, 0),
+    [XS_AMPED_WORLD_LIGHTING] = SETTING("graphics.alpine_lighting", XS_CHOICE, XS_VIRTUAL, RENV_COUNT, k_alpine, NULL, 0, 0, 0),
+    [XS_AMPED_DAYLIGHT] = SETTING("graphics.alpine_daylight", XS_BOOL, XS_RESTART | XS_VIRTUAL, RENV_COUNT, NULL, NULL, 0, 1, 0),
+    [XS_ALPINE_WEATHER] = SETTING("graphics.alpine_weather", XS_CHOICE, XS_VIRTUAL, RENV_COUNT, k_alpine + 1, NULL, 0, 0, 2),
+    [XS_ALPINE_DETAIL] = SETTING("graphics.alpine_detail", XS_CHOICE, XS_VIRTUAL, RENV_COUNT, k_alpine_detail, NULL, 0, 0, 2),
     [XS_AMPED_TEMPORAL_RENDERING] = SETTING("graphics.temporal_rendering", XS_CHOICE, XS_VIRTUAL | XS_RESTART, RENV_COUNT, k_temporal_rendering, NULL, 0, 0, 0),
     [XS_AMPED_VSYNC] = SETTING("display.vsync", XS_BOOL, XS_RESTART, RENV_PRESENT_VSYNC, NULL, NULL, 0, 1, 1),
     [XS_GAME_LANGUAGE]      = SETTING("game.language", XS_CHOICE, XS_RESTART, RENV_GAME_LANGUAGE, k_language, NULL, 0, 0, 0),
@@ -262,6 +272,120 @@ static int s_power_locked_pacing, s_power_locked_lead;
 static char s_game_pacing[16], s_game_lead[16];
 
 static char s_path[1024];
+
+/* Immutable until restart. Only bounded integers reach the renderer. */
+static unsigned s_daylight, s_active_daylight;
+/* The v1 tint and native Alpine lighting are mutually exclusive. */
+#define ALPINE_EDITION 0x10000u
+static unsigned s_alpine_groups, s_requested_groups;
+static int s_restart_approved;
+static unsigned char s_launch_user[XS_COUNT];
+int amped_daylight_installed(void) { return s_daylight != 0; }
+unsigned amped_daylight_active(void) { return s_active_daylight; }
+unsigned amped_alpine_groups(void) { return s_alpine_groups; }
+unsigned amped_alpine_preset(void) { return (s_daylight & ALPINE_EDITION) ? (s_daylight & 255u) : 0; }
+int amped_alpine_limited(void) { return s_alpine_groups && s_alpine_groups != s_requested_groups; }
+static int effective_lighting(int base) {
+    if (s_alpine_groups) return 1 + (int)s_set[XS_ALPINE_WEATHER].value;
+    return s_active_daylight ? (int)NV2A_WORLD_LIGHT_HIGH : base;
+}
+
+#if defined(AMPED_WORLD_FX)
+static unsigned daylight_read(const char **reason)
+{
+    char path[sizeof s_path + 40], bytes[64];
+    static const char first[] = "AMPEDUP-DAYLIGHT/1\nstrength=###\nwarmth=###\n";
+    static const char edition[] = "AMPEDUP-ALPINE/2\nlighting=###\ngroups=###\n";
+    size_t dir = 0, n, pos = 0;
+    unsigned fields[2] = {0, 0};
+    int field = 0;
+    *reason = "missing";
+    for (size_t i = 0; s_path[i]; ++i)
+        if (s_path[i] == '/' || s_path[i] == '\\') dir = i + 1;
+    memcpy(path, s_path, dir);
+    strcpy(path + dir, "mods");
+#ifdef _WIN32
+    DWORD attrs = GetFileAttributesA(path);
+    if (attrs == INVALID_FILE_ATTRIBUTES) return 0;
+    *reason = "invalid directory";
+    if (!(attrs & FILE_ATTRIBUTE_DIRECTORY) || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
+#endif
+    strcat(path, "/alpine-daylight.ampmod");
+    *reason = "missing";
+#ifdef _WIN32
+    attrs = GetFileAttributesA(path);
+    if (attrs == INVALID_FILE_ATTRIBUTES) return 0;
+    *reason = "invalid file";
+    if (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
+#endif
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    n = fread(bytes, 1, sizeof bytes, f);
+    int ok = !ferror(f);
+    fclose(f);
+    *reason = "invalid or unsupported pack";
+    if (!ok || n == sizeof bytes) return 0;
+    const char *pattern = n >= 14 && !memcmp(bytes,"AMPEDUP-ALPINE",14) ? edition : first;
+    for (size_t i = 0; pattern[i]; ++i) {
+        if (pattern[i] == '\n' && pos < n && bytes[pos] == '\r') ++pos;
+        if (pos >= n) return 0;
+        char ch = bytes[pos++];
+        if (pattern[i] == '#') {
+            if (ch < '0' || ch > '9') return 0;
+            fields[field] = fields[field] * 10 + (unsigned)(ch - '0');
+            if (pattern[i+1] != '#') ++field;
+        } else if (ch != pattern[i]) return 0;
+    }
+    if (pos != n || !fields[0] || fields[0] > 100 || fields[1] > 100) return 0;
+    if (pattern == edition) {
+        if (fields[0] > NV2A_WORLD_LIGHT_TWILIGHT ||
+            (fields[1] != 1 && fields[1] != 3 && fields[1] != 7)) return 0;
+        return ALPINE_EDITION | (fields[1] << 8) | fields[0];
+    }
+    return (fields[0] << 8) | fields[1];
+}
+
+extern int amped_alpine_materials_ready(int keep_base_hd);
+
+static void configure_daylight(void)
+{
+    const char *reason;
+    s_daylight = daylight_read(&reason);
+    /* A phase 3 snapshot supplies migration defaults only. The profile owns
+     * later selections, including a request temporarily limited by hardware. */
+    s_requested_groups = 0;
+    if (amped_alpine_preset()) {
+        unsigned mask = (s_daylight >> 8) & 255u;
+        if (!s_set[XS_ALPINE_WEATHER].user)
+            s_set[XS_ALPINE_WEATHER].value = amped_alpine_preset() - 1;
+        if (!s_set[XS_ALPINE_DETAIL].user)
+            s_set[XS_ALPINE_DETAIL].value = mask == 7 ? 2 : mask == 3 ? 1 : 0;
+        s_requested_groups = (2u << (unsigned)s_set[XS_ALPINE_DETAIL].value) - 1u;
+        if (s_set[XS_AMPED_DAYLIGHT].value) s_set[XS_ALPINE_DETAIL].flags |= XS_RESTART;
+    }
+    if (s_daylight) {
+        if (s_set[XS_AMPED_POTATO_MODE].value) reason = "suspended by Potato Mode";
+        else if (!s_set[XS_AMPED_DAYLIGHT].value) reason = "disabled";
+        else if (amped_alpine_preset()) {
+            s_alpine_groups = s_requested_groups;
+            if ((s_alpine_groups & 2) &&
+                !amped_alpine_materials_ready(s_set[XS_AMPED_HD_TEXTURES].value != 0)) s_alpine_groups = 1;
+            reason = amped_alpine_limited() ? "lighting only (HD resources unavailable)" : "active";
+        }
+        else {
+            s_active_daylight = s_daylight;
+            reason = "active";
+        }
+    }
+    if (amped_alpine_preset()) {
+        (fprintf)(stderr,"[EDITION] %s preset=%u groups=%u requested=%u\n",reason,
+                  1u+(unsigned)s_set[XS_ALPINE_WEATHER].value,s_alpine_groups,s_requested_groups);
+        return;
+    }
+    (fprintf)(stderr, "[DAYLIGHT] %s strength=%u warmth=%u\n", reason,
+              s_active_daylight >> 8, s_active_daylight & 255);
+}
+#endif
 static int s_dirty, s_ready, s_finished;
 static int s_background;
 
@@ -576,6 +700,15 @@ static void apply(xs_id id)
     case XS_AMPED_WORLD_DOF:
         nv2a_host_set_world_dof((int)v);
         break;
+    case XS_ALPINE_WEATHER:
+        if (!s_alpine_groups) break;
+        /* Lighting is part of the temporal history key. A change discards
+         * history on the next frame, without reallocating material layers. */
+        nv2a_host_set_world_lighting(effective_lighting(0));
+        break;
+    case XS_AMPED_WORLD_LIGHTING:
+        nv2a_host_set_world_lighting(effective_lighting((int)v));
+        break;
     case XS_GRAPHICS_AA:
         nv2a_host_set_post_aa((int)v);
         break;
@@ -761,8 +894,11 @@ static void configure_potato_mode(void)
     static const struct { xs_id id; double value; } preset[] = {
         { XS_GRAPHICS_RENDER_SCALE, 1 }, { XS_GRAPHICS_AA, 0 },
         { XS_AMPED_WORLD_MOTION_BLUR, 0 }, { XS_AMPED_WORLD_DOF, 0 },
-        { XS_AMPED_TEMPORAL_RENDERING, 0 },
+        { XS_AMPED_TEMPORAL_RENDERING, 0 }, { XS_AMPED_DYNAMIC_RESOLUTION, 0 },
         { XS_GRAPHICS_ANISO, 0 }, { XS_AMPED_HD_TEXTURES, 0 },
+        { XS_AMPED_SLOPE_DETAIL, 0 },
+        { XS_AMPED_WORLD_LIGHTING, 0 },
+        { XS_AMPED_DAYLIGHT, 0 },
         { XS_AMPED_CRT, 0 }, { XS_AMPED_FPS_CAP, 1 } /* 30 FPS */
     };
     memset(s_potato_override, 0, sizeof s_potato_override);
@@ -773,6 +909,22 @@ static void configure_potato_mode(void)
                 s_potato_override[id] = 1;
                 s_set[id].value = preset[i].value;
             }
+        }
+    }
+}
+
+void amped_commit_restart_settings(void) { s_restart_approved = 1; }
+
+void amped_discard_restart_settings(void)
+{
+    s_restart_approved = 0;
+    for (int i = 0; i < XS_COUNT; ++i) {
+        xs_setting *s = &s_set[i];
+        if (!(s->flags & XS_RESTART) || s_potato_override[i] || s->locked) continue;
+        if (s->value != s->launch || s->user != s_launch_user[i]) {
+            s->value = s->launch;
+            s->user = s_launch_user[i];
+            s_dirty = 1;
         }
     }
 }
@@ -789,6 +941,8 @@ void xbox_SettingsFlush(void)
     static volatile LONG writing;
     if (!s_dirty || !s_path[0])
         return;
+    /* Do not let the autosave timer persist an unconfirmed restart batch. */
+    if (amped_alpine_preset() && !s_restart_approved && xbox_SettingsNeedRestart()) return;
     if (InterlockedExchange(&writing, 1))
         return;
     s_dirty = 0;
@@ -1025,6 +1179,7 @@ void xbox_SettingsInit(const char *title)
     s_power_locked_lead = env_real(RENV_PRESENT_SPIN_LEAD);
     s_set[XS_POWER_MODE].locked = s_power_locked_pacing || s_power_locked_lead;
 
+    s_alpine_groups = s_daylight = s_active_daylight = 0;
     over = getenv("RECOMP_SETTINGS");
     if (over && !strcmp(over, "none")) {
         fprintf(stderr, LOGP "no settings file (RECOMP_SETTINGS=none)\n");
@@ -1041,9 +1196,21 @@ void xbox_SettingsInit(const char *title)
     load_file();
     configure_potato_mode();
 #if defined(AMPED_WORLD_FX)
+    configure_daylight();
+#endif
+    if (s_set[XS_AMPED_SLOPE_DETAIL].value) {
+        sx_setenv_keep("AMPED_TEST_PINE_LIGHT", "1");
+        sx_setenv_keep("AMPED_TEST_CONTACT", "1");
+        sx_setenv_keep("AMPED_TEST_POWDER_RIM", "1");
+        sx_setenv_keep("AMPED_TEST_SLOPE_MIPS", "1");
+    }
+#if defined(AMPED_WORLD_FX)
     /* A player selection uses the same resident GPU path as the validated
      * probes, without arming a file capture or imposing a sample limit. */
     const int temporal = (int)s_set[XS_AMPED_TEMPORAL_RENDERING].value;
+    const int dynamic = (int)s_set[XS_AMPED_DYNAMIC_RESOLUTION].value;
+    if (dynamic && !temporal && !s_alpine_groups && !s_active_daylight && s_set[XS_GRAPHICS_RENDER_SCALE].value >= 2)
+        sx_setenv_keep("AMPED_TEST_DYNAMIC_FPS", k_dynamic_resolution[dynamic]);
     if (temporal && !getenv("AMPED_TEST_UPSCALER")) {
         const char *dir = recomp_exe_dir();
         const char *cache = recomp_save_dir(title);
@@ -1138,6 +1305,7 @@ void xbox_SettingsFinish(void)
     }
     for (i = 0; i < XS_COUNT; i++) {
         s_set[i].launch = s_set[i].value;
+        s_launch_user[i] = s_set[i].user;
         if (s_set[i].locked)
             XR_NOTICE( LOGP "%s: %s is set in the environment\n", s_set[i].key,
                     s_set[i].env == RENV_COUNT ? "RECOMP_PRESENT_PACING/SPIN_LEAD"
@@ -1151,6 +1319,7 @@ void xbox_SettingsFinish(void)
 #endif
     nv2a_host_set_world_motion_blur((int)s_set[XS_AMPED_WORLD_MOTION_BLUR].value);
     nv2a_host_set_world_dof((int)s_set[XS_AMPED_WORLD_DOF].value);
+    nv2a_host_set_world_lighting(effective_lighting((int)s_set[XS_AMPED_WORLD_LIGHTING].value));
     /* What nothing else reads at start. */
     apply_audio();
 #if defined(AMPED_SETTINGS_EXPERIMENT)
@@ -1170,7 +1339,7 @@ void xbox_SettingsFinish(void)
 
 int amped_hd_textures_enabled(void)
 {
-    return s_set[XS_AMPED_HD_TEXTURES].launch != 0.0;
+    return (s_alpine_groups & 2u) || s_set[XS_AMPED_HD_TEXTURES].launch != 0.0;
 }
 
 const xs_setting *xbox_SettingGet(xs_id id)
@@ -1211,7 +1380,9 @@ void xbox_SettingReset(xs_id id)
     s->value = s->def;
     if (s->user)
         s_dirty = 1;
-    s->user = 0;
+    /* Persist explicit defaults over non-default legacy snapshot values. */
+    s->user = amped_alpine_preset() && (id == XS_ALPINE_WEATHER || id == XS_ALPINE_DETAIL);
+    if (s->user) s_dirty = 1;
     apply(id);
 }
 

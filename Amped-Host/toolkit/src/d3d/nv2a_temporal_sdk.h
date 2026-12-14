@@ -15,6 +15,8 @@ void nvk_temporal_sdk_features(VkPhysicalDevice, const VkExtensionProperties *, 
     const char **, uint32_t *, uint32_t);
 int nvk_temporal_sdk_device(const struct nvk_core *);
 int nvk_temporal_sdk_ready(void);
+void nvk_temporal_sdk_prepare_dlaa(VkCommandBuffer, uint32_t, uint32_t);
+int nvk_temporal_sdk_fsr_active(void);
 void nvk_temporal_sdk_disable(const char *reason);
 /* Title-owned menu/scene state, sampled once per original game frame. */
 void nvk_temporal_sdk_set_gameplay_query(int (*query)(uint32_t frame, uint64_t *epoch));

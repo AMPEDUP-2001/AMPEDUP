@@ -216,6 +216,36 @@ int main(int argc, char **argv)
         remove(mpath); remove(xpath); remove(dpath);
     }
 
+    /* A large shader uses a separate file. Legacy readers only visit keys.bin. */
+    {
+        static unsigned char payload[NV2A_PCACHE_LARGE_MAX_LEN + 1];
+        char large_path[sizeof path];
+        snprintf(large_path, sizeof large_path, "%s/large.bin", dir);
+        remove(large_path);
+        memset(payload, 0xAC, sizeof payload);
+        pc = nv2a_pcache_open(path, "v2", msg, sizeof msg);
+        CHECK(pc && nv2a_pcache_put(pc, 0, payload, NV2A_PCACHE_MAX_LEN) == 1, "standard limit accepted");
+        CHECK(nv2a_pcache_put(pc, 0, payload, NV2A_PCACHE_MAX_LEN + 1) == -1, "standard file still bounded");
+        nv2a_pcache_close(pc);
+        pc = nv2a_pcache_open_large(large_path, "large", msg, sizeof msg);
+        CHECK(pc && nv2a_pcache_put(pc, 0, payload, 74108) == 1, "Twilight-sized record");
+        CHECK(nv2a_pcache_put(pc, 0, payload, NV2A_PCACHE_LARGE_MAX_LEN) == 1, "large limit accepted");
+        CHECK(nv2a_pcache_put(pc, 0, payload, sizeof payload) == -1, "oversized record rejected");
+        nv2a_pcache_close(pc);
+        f = fopen(large_path, "ab");
+        if (f) { fwrite("tail", 1, 4, f); fclose(f); }
+        pc = nv2a_pcache_open_large(large_path, "large", msg, sizeof msg);
+        CHECK(pc && nv2a_pcache_count(pc) == 2 && strstr(msg, "cut"), "large cache recovers torn tail");
+        CHECK(nv2a_pcache_get(pc, 0, &type, &d, &len) && type == 0 && len == 74108 &&
+              !memcmp(d, payload, len), "large shader bytes survive reopen");
+        CHECK(nv2a_pcache_put(pc, 0, payload, 74108) == 0, "large shader deduplicates");
+        nv2a_pcache_close(pc);
+        pc = nv2a_pcache_open_large(large_path, "next", msg, sizeof msg);
+        CHECK(pc && nv2a_pcache_count(pc) == 0, "mismatched large shader version discarded");
+        nv2a_pcache_close(pc);
+        remove(large_path);
+    }
+
     /* Not a cache file at all. */
     f = fopen(path, "wb");
     fputs("hello", f);

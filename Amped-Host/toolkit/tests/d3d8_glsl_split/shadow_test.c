@@ -96,6 +96,66 @@ int main(void)
             }
         }
     }
+    /* Only the recognised snow draw opts into the material shader. Both
+     * variants keep the original PROJECT2D coordinates and alpha. */
+    memset(&st, 0, sizeof st);
+    for (stage = 0; stage < 4; stage++) st.tex_mode[stage] = NV2A_TEXMODE_2D;
+    for (fn = 0; fn < 3; fn++) {
+        st.tex_mode[2] = fn == 0 ? NV2A_TEXMODE_2D :
+                         fn == 1 ? AMPED_TEXMODE_SNOW : AMPED_TEXMODE_WIND_SNOW;
+        CHECK(d3d8_combiners_generate_glsl(&st, src, sizeof src) > 0);
+        CHECK(strstr(src, "uniform sampler2D tex2;"));
+        CHECK(strstr(src, "uv /= i_t2.w;"));
+        CHECK((strstr(src, "x10.rgb = crystals(x10.rgb)") != NULL) == (fn != 0));
+        CHECK((strstr(src, "#define AMPED_WIND_SNOW 1") != NULL) == (fn == 2));
+        CHECK(!strstr(src, "x10.a = crystals"));
+#ifdef SHADOW_TEST_GLSLANG
+        CHECK(compile_glsl(src));
+#endif
+    }
+    puts("Standard, snow and wind material selection passed");
+    st.tex_mode[2] = NV2A_TEXMODE_NONE;
+    st.tex_mode[1] = AMPED_TEXMODE_PINE;
+    for (fn = 0; fn < 4; fn++) {
+        st.tex_mode[0] = fn == 3 ? AMPED_TEXMODE_SNOW_PINE :
+                         fn == 2 ? AMPED_TEXMODE_RIME_FADE : fn ? AMPED_TEXMODE_RIME : NV2A_TEXMODE_2D;
+        CHECK(d3d8_combiners_generate_glsl(&st, src, sizeof src) > 0);
+        CHECK(strstr(src, "uniform sampler2D tex0;"));
+        CHECK(strstr(src, "textureProjLod(tex1, i_t1, 0.0)"));
+        CHECK(strstr(src, "uv /= i_t0.w;"));
+        CHECK((strstr(src, "x8.rgb=mix(") != NULL) == (fn != 0));
+        CHECK((strstr(src, "smoothstep(.99895,.99935,gl_FragCoord.z)") != NULL) == (fn >= 2));
+        CHECK((strstr(src, "if(stepUV.x>=0.)") != NULL) == (fn >= 2));
+        CHECK((strstr(src, "pineCrown") != NULL) == (fn == 3));
+        CHECK((strstr(src, "if(stepUV.x < -1.5)") != NULL) == (fn == 3));
+        CHECK(!strstr(src, "x8.a="));
+        CHECK(!strstr(src, "crystals("));
+#ifdef SHADOW_TEST_GLSLANG
+        CHECK(compile_glsl(src));
+#endif
+    }
+    puts("Pine lighting and rime variants passed");
+    /* Only the airborne wake gets the UV taper. Preserve the existing
+     * point-sprite rim and run the guest alpha test before feathering. */
+    for (fn = 0; fn <= AMPED_POWDER_WAKE; ++fn) {
+        memset(&st, 0, sizeof st);
+        st.tex_mode[0] = NV2A_TEXMODE_2D;
+        st.amped_powder_detail = (uint8_t)fn;
+        if (fn == AMPED_POWDER_RIM) {
+            st.tex_mode[3] = NV2A_TEXMODE_2D;
+            st.alpha_kill = 0xf0;
+        }
+        CHECK(d3d8_combiners_generate_glsl(&st, src, sizeof src) > 0);
+        const char *fade = strstr(src, "res.a *= smoothstep");
+        const char *test = strstr(src, "if (!ok) discard;");
+        CHECK((fade != NULL) == (fn == AMPED_POWDER_WAKE));
+        CHECK((strstr(src, "float rim = smoothstep") != NULL) == (fn == AMPED_POWDER_RIM));
+        if (fade) CHECK(test && test < fade && strstr(fade, "o_color = res;"));
+#ifdef SHADOW_TEST_GLSLANG
+        CHECK(compile_glsl(src));
+#endif
+    }
+    puts("Standard, board spray and airborne wake variants passed");
 #ifdef SHADOW_TEST_GLSLANG
     glslang_finalize_process();
     puts("64 experimental shadow GLSL variants compiled to SPIR-V; 2 disabled baselines passed");

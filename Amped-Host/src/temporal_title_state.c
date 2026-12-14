@@ -2,6 +2,7 @@
  * are already used by the shipped HUD/aspect implementation. Never jitter a
  * preview/menu just because it happens to reuse the main world depth target. */
 #include "../toolkit/src/d3d/nv2a_temporal_sdk.h"
+#include "../toolkit/src/kernel/nv2a_backend_common.h"
 #include <windows.h>
 #include <stddef.h>
 #include <string.h>
@@ -40,10 +41,14 @@ static int title_gameplay(uint32_t frame, uint64_t *epoch)
             && title_read(0x18f7c8,&engine,4) && engine <= UINT32_MAX-0x10
             && title_read(engine+0x10,&camera,4) && camera && !_stricmp(label,"HUD");
         int changed = last_camera && camera != last_camera;
-        if (!valid || !next || changed) consecutive = 0;
+        /* Within an already confirmed run a camera cut must invalidate
+         * history, but current-frame lighting should survive the cut. */
+        int lit_cut = changed && eligible && valid && next
+            && (nv2a_host_world_fx() & NV2A_WORLD_LIGHT_MASK);
+        if (!valid || !next || (changed && !lit_cut)) consecutive = 0;
         if (valid && consecutive < 3) ++consecutive;
         int current = valid && consecutive == 3;
-        if (current != eligible) {
+        if (current != eligible || lit_cut) {
             ++scene;
             (fprintf)(stderr,"[TEMPORAL_TITLE] gameplay=%d epoch=%llu frame=%u camera=%08X\n",
                 current,(unsigned long long)scene,frame,camera);

@@ -181,7 +181,7 @@ static int make_instance(const char *const *inst_exts, unsigned n)
 
 /* A score for a device that has what this renderer needs, else -1. */
 static int device_score(VkPhysicalDevice pd, VkSurfaceKHR surf, uint32_t *qfam,
-                        uint32_t *timestamp_bits)
+                        uint32_t *timestamp_bits, VkQueueFlags *flags)
 {
     VkPhysicalDeviceProperties p;
     VkQueueFamilyProperties qf[16];
@@ -201,6 +201,7 @@ static int device_score(VkPhysicalDevice pd, VkSurfaceKHR surf, uint32_t *qfam,
             continue;
         *qfam = i;
         *timestamp_bits = qf[i].timestampValidBits;
+        *flags = qf[i].queueFlags;
         return p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3
              : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : 1;
     }
@@ -239,12 +240,14 @@ static int make_device(void)
         return fail("no Vulkan device%s (%s)", "", r);
     for (i = 0; i < npd; i++) {
         uint32_t q = 0, timestamp_bits = 0;
-        int sc = device_score(pds[i], s_core.surface, &q, &timestamp_bits);
+        VkQueueFlags flags = 0;
+        int sc = device_score(pds[i], s_core.surface, &q, &timestamp_bits, &flags);
         if (sc > best) {
             best = sc;
             s_core.phys = pds[i];
             best_q = q;
             s_core.timestamp_bits = timestamp_bits;
+            s_core.queue_flags = flags;
         }
     }
     if (best < 0)
@@ -342,6 +345,14 @@ static int make_device(void)
         exts[ne++] = VK_KHR_PRESENT_ID_EXTENSION_NAME;
         exts[ne++] = VK_KHR_PRESENT_WAIT_EXTENSION_NAME;
         s_core.present_wait = 1;
+#if defined(_WIN32) && defined(VK_NV_low_latency2)
+        const char *hint = getenv("AMPED_TEST_LOADING_HINT");
+        if (hint && !strcmp(hint,"1") && s_core.props.vendorID == 0x10de &&
+            has_ext(avail, navail, VK_NV_LOW_LATENCY_2_EXTENSION_NAME)) {
+            exts[ne++] = VK_NV_LOW_LATENCY_2_EXTENSION_NAME;
+            s_core.loading_hint = 1;
+        }
+#endif
     }
 #if defined(_WIN32) && defined(VK_KHR_present_wait2)
     if (want_pw2 && have_pid2.presentId2 && have_pw2.presentWait2) {
@@ -756,7 +767,7 @@ static uint64_t s_img_bytes;   /* BO-240: nvk_image_bytes (render thread) */
 
 static int image_new(struct nvk_image *im, VkFormat fmt, uint32_t w, uint32_t h,
                      uint32_t levels, VkImageUsageFlags usage, VkImageAspectFlags aspect,
-                     int cube)
+                     int cube, uint32_t depth)
 {
     VkImageCreateInfo ii;
     VkImageViewCreateInfo vi;
@@ -767,11 +778,11 @@ static int image_new(struct nvk_image *im, VkFormat fmt, uint32_t w, uint32_t h,
     memset(im, 0, sizeof *im);
     memset(&ii, 0, sizeof ii);
     ii.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    ii.imageType = VK_IMAGE_TYPE_2D;
+    ii.imageType = depth > 1 ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
     ii.format = fmt;
     ii.extent.width = w;
     ii.extent.height = h;
-    ii.extent.depth = 1;
+    ii.extent.depth = depth;
     ii.mipLevels = levels ? levels : 1;
     ii.arrayLayers = cube ? 6 : 1;
     ii.flags = cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
@@ -795,13 +806,20 @@ static int image_new(struct nvk_image *im, VkFormat fmt, uint32_t w, uint32_t h,
         im->img = VK_NULL_HANDLE;
         return 0;
     }
-    vkBindImageMemory(s_core.dev, im->img, im->mem, 0);
+    if (vkBindImageMemory(s_core.dev, im->img, im->mem, 0) != VK_SUCCESS) {
+        vkDestroyImage(s_core.dev, im->img, NULL);
+        vkFreeMemory(s_core.dev, im->mem, NULL);
+        im->img = VK_NULL_HANDLE;
+        im->mem = VK_NULL_HANDLE;
+        return 0;
+    }
     im->bytes = mr.size;
     s_img_bytes += mr.size;
     memset(&vi, 0, sizeof vi);
     vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     vi.image = im->img;
-    vi.viewType = cube ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
+    vi.viewType = cube ? VK_IMAGE_VIEW_TYPE_CUBE
+        : depth > 1 ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D;
     vi.format = fmt;
     vi.subresourceRange.aspectMask = aspect;
     vi.subresourceRange.levelCount = ii.mipLevels;
@@ -822,13 +840,20 @@ static int image_new(struct nvk_image *im, VkFormat fmt, uint32_t w, uint32_t h,
 int nvk_image_new(struct nvk_image *im, VkFormat fmt, uint32_t w, uint32_t h,
                   uint32_t levels, VkImageUsageFlags usage, VkImageAspectFlags aspect)
 {
-    return image_new(im, fmt, w, h, levels, usage, aspect, 0);
+    return image_new(im, fmt, w, h, levels, usage, aspect, 0, 1);
+}
+
+int nvk_image_new_volume(struct nvk_image *im, VkFormat fmt, uint32_t side)
+{
+    return image_new(im, fmt, side, side, 1,
+                     VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                     VK_IMAGE_ASPECT_COLOR_BIT, 0, side);
 }
 
 int nvk_image_new_cube(struct nvk_image *im, VkFormat fmt, uint32_t side, uint32_t levels,
                        VkImageUsageFlags usage)
 {
-    return image_new(im, fmt, side, side, levels, usage, VK_IMAGE_ASPECT_COLOR_BIT, 1);
+    return image_new(im, fmt, side, side, levels, usage, VK_IMAGE_ASPECT_COLOR_BIT, 1, 1);
 }
 
 uint64_t nvk_image_bytes(void)
@@ -868,6 +893,12 @@ static void layout_scope(VkImageLayout l, VkPipelineStageFlags2 *st, VkAccessFla
         break;
     case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
         *st = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+#ifdef AMPED_TEMPORAL_SDK
+        /* World FX and reconstruction also sample these images from compute.
+         * Cover both directions of the transition on the shared queue. */
+        if (s_core.queue_flags & VK_QUEUE_COMPUTE_BIT)
+            *st |= VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+#endif
         *ac = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
         break;
     case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:

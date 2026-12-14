@@ -27,6 +27,7 @@ struct rec {
 };
 
 struct nv2a_pcache {
+    uint32_t max_len;
     FILE *f;                        /* open for append */
     unsigned char *buf;             /* the file as loaded */
     struct rec *recs;
@@ -163,8 +164,8 @@ static size_t header_len(const unsigned char *b, size_t size, const char *versio
     return 16 + n;
 }
 
-nv2a_pcache *nv2a_pcache_open(const char *path, const char *version,
-                              char *msg, size_t msg_len)
+static nv2a_pcache *open_cache(const char *path, const char *version,
+                               char *msg, size_t msg_len, uint32_t max_len)
 {
     unsigned char hdr[16 + VERSION_MAX];
     size_t hlen = header(hdr, version), size = 0, off, cap = 0;
@@ -175,6 +176,7 @@ nv2a_pcache *nv2a_pcache_open(const char *path, const char *version,
 
     if (!pc)
         return NULL;
+    pc->max_len = max_len;
     b = slurp(path, &size);
     if (b && !(hlen = header_len(b, size, version))) {
         /* Another format, version or no header at all: start afresh. */
@@ -201,7 +203,7 @@ nv2a_pcache *nv2a_pcache_open(const char *path, const char *version,
             type = get32(b + off);
             len = get32(b + off + 4);
             sum = get64(b + off + 8);
-            if (len > NV2A_PCACHE_MAX_LEN || size - off - 16 < len
+            if (len > pc->max_len || size - off - 16 < len
                     || rec_sum(type, b + off + 16, len) != sum)
                 break;
             if (pc->nrecs == cap) {
@@ -230,7 +232,7 @@ nv2a_pcache *nv2a_pcache_open(const char *path, const char *version,
     pc->f = fopen(path, "ab");
     /* A buffer larger than any record, so a record leaves in one write. */
     if (pc->f)
-        setvbuf(pc->f, NULL, _IOFBF, 16 + NV2A_PCACHE_MAX_LEN);
+        setvbuf(pc->f, NULL, _IOFBF, 16 + pc->max_len);
     if (!pc->f) {
         if (msg && msg_len)
             snprintf(msg, msg_len, "cannot append to %s (%s)", path, strerror(errno));
@@ -240,6 +242,18 @@ nv2a_pcache *nv2a_pcache_open(const char *path, const char *version,
     if (msg && msg_len)
         snprintf(msg, msg_len, "%s: %zu records%s", what, pc->nrecs, cut);
     return pc;
+}
+
+nv2a_pcache *nv2a_pcache_open(const char *path, const char *version,
+                              char *msg, size_t msg_len)
+{
+    return open_cache(path, version, msg, msg_len, NV2A_PCACHE_MAX_LEN);
+}
+
+nv2a_pcache *nv2a_pcache_open_large(const char *path, const char *version,
+                                    char *msg, size_t msg_len)
+{
+    return open_cache(path, version, msg, msg_len, NV2A_PCACHE_LARGE_MAX_LEN);
 }
 
 size_t nv2a_pcache_count(const nv2a_pcache *pc)
@@ -264,7 +278,7 @@ int nv2a_pcache_put(nv2a_pcache *pc, uint32_t type, const void *data, uint32_t l
     uint64_t sum;
     int added, ok;
 
-    if (!pc || !pc->f || len > NV2A_PCACHE_MAX_LEN)
+    if (!pc || !pc->f || len > pc->max_len)
         return -1;
     sum = rec_sum(type, data, len);
     if ((added = set_add(pc, sum)) <= 0)

@@ -75,6 +75,21 @@ static inline int nvk_world_fx_camera_cut(const struct nvk_temporal_camera_param
     }
     return !isfinite(distance2) || !isfinite(cosine) || distance2>625 || cosine<.8;
 }
+/* Optional pan limiter. Use the squared chord as a cheap approximation to
+ * angular speed, normalized to a 60 Hz frame. Start reducing the longest
+ * streaks at 90 degrees/s and reach the minimum at 360 degrees/s. Allow
+ * four 60 Hz frames to return from a whip pan to the normal height cap. */
+static inline float nvk_world_pan_limit(double cosine, float ms, float previous)
+{
+    if (!isfinite(cosine) || !isfinite(ms) || ms <= 0.f || ms >= 100.f) return .04f;
+    float rate = (1000.f / 60.f) / fmaxf(1.f, ms);
+    float t = ((float)(1. - cosine) * rate * rate - .0003427f) / .0051354f;
+    t = fminf(1.f, fmaxf(0.f, t));
+    float limit = .04f - .024f * t*t*(3.f - 2.f*t);
+    if (previous > 0.f)
+        limit = fminf(limit, fmaxf(.016f, previous) + .00036f * ms);
+    return fmaxf(.016f, limit);
+}
 static inline int nvk_temporal_decompose_camera(const double m[16],
                                                struct nvk_temporal_camera_parameters *out)
 {

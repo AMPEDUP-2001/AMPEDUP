@@ -1,4 +1,4 @@
-AMPEDUP! 1.0 - WINDOWS
+AMPEDUP! - WINDOWS
 
 Options > Graphics includes up to 6x resolution, NVIDIA DLAA, DLSS Performance,
 FSR Performance, motion blur and rider-focused depth of field. Native rendering
@@ -61,6 +61,15 @@ If an update is interrupted, start the launcher or run the updater again to
 recover. Changed program files are backed up in a .ampedup-update-*
 folder; keep it if recovery reports a problem. RecompLauncher installations
 must be updated through RecompLauncher instead of the standalone updater.
+
+Alpine Edition is optional and starts off. In RecompLauncher, use the Alpine
+Edition settings and press Play. In AMPEDUP! Settings, use Graphics > Alpine,
+save your choices and start the game. The included pack installs locally on
+the first enabled launch. Potato Mode suspends it without erasing your choices.
+Switch Alpine off to restore your usual graphics. To remove the pack, close
+the game, open AMPEDUP!.exe without --play and choose Visual packs > Remove.
+Open Mods Folder shows the local files. Copying arbitrary ZIPs there does not
+install them. Only verified AMPEDUP! packs are supported.
 
 Back up profile before moving or removing the installation. The profile is not
 automatically imported from a previous diagnostic build. To uninstall, close

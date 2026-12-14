@@ -1,4 +1,4 @@
-param([switch]$Managed)
+param([switch]$Managed, [string]$AlpineRoot)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -19,7 +19,8 @@ $title.ForeColor = [Drawing.Color]::FromArgb(128, 216, 241)
 $title.Location = New-Object Drawing.Point(28, 20); $title.Size = New-Object Drawing.Size(510, 56)
 $form.Controls.Add($title)
 $subtitle = New-Object Windows.Forms.Label
-$releaseVersion = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $PSScriptRoot 'AMPEDUP!.exe')).Version.ToString(3)
+$releaseVersion = if ($AlpineRoot) { 'ALPINE PREVIEW' }
+    else { [Reflection.AssemblyName]::GetAssemblyName((Join-Path $PSScriptRoot 'AMPEDUP!.exe')).Version.ToString(3) }
 $subtitle.Text = "FREESTYLE SNOWBOARDING  |  VERSION $releaseVersion`n`nF1 or View + Menu opens the in-game settings."
 $subtitle.Location = New-Object Drawing.Point(32, 91); $subtitle.Size = New-Object Drawing.Size(500, 65)
 $form.Controls.Add($subtitle)
@@ -42,6 +43,19 @@ $language.Items.AddRange([object[]]@($languages.Values))
 $codes = @($languages.Keys)
 $reader = Join-Path $PSScriptRoot 'tools\hud_settings_reader.exe'
 $profileFile = Join-Path $PSScriptRoot 'profile\settings.toml'
+$alpineContext = $null
+if ($AlpineRoot) {
+    $AlpineRoot=[IO.Path]::GetFullPath($AlpineRoot)
+    $tools = Join-Path $AlpineRoot 'tools'
+    $reader = Join-Path $tools 'hud_settings_reader.exe'
+    $previewProfile = Join-Path $AlpineRoot 'integrated-profile'
+    $profileFile = Join-Path $previewProfile 'settings.toml'
+    $alpineContext = @{Manager=(Join-Path $PSScriptRoot 'daylight-pack.ps1')
+        Arguments=@{Integrated=$true;Profile=$previewProfile;Tools=$tools}}
+} elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'tools/daylight-pack.ps1') -PathType Leaf) {
+    $alpineContext = @{Manager=(Join-Path $PSScriptRoot 'tools/daylight-pack.ps1')
+        Arguments=@{Installed=$true;Profile=(Join-Path $PSScriptRoot 'profile');Tools=(Join-Path $PSScriptRoot 'tools')}}
+}
 $language.SelectedIndex = [array]::IndexOf($codes, (Get-AmpedGameLanguage $reader $profileFile).Language)
 $initialLanguage = $language.SelectedIndex
 $form.Controls.Add($language)
@@ -59,7 +73,9 @@ $play.Add_Click({
     try {
         $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
         $script = Join-Path $PSScriptRoot 'launch.ps1'
+        if ($AlpineRoot) { $script = Join-Path $AlpineRoot 'launch-preview.ps1' }
         $arguments = @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"' + $script + '"'))
+        if ($AlpineRoot) { $arguments += '-Integrated' }
         if ($Managed) { $arguments += '-Managed' }
         if ($language.SelectedIndex -ne $initialLanguage) { $arguments += @('-GameLanguage', $codes[$language.SelectedIndex]) }
         Start-Process -FilePath $ps -ArgumentList $arguments -WorkingDirectory $PSScriptRoot -WindowStyle Hidden | Out-Null
@@ -84,18 +100,37 @@ $shortcuts = New-LauncherButton 'Create TV play and settings shortcuts' 32 362
 $shortcuts.Top = 251
 $shortcuts.Add_Click({
     try {
+        if ($AlpineRoot) {
+            $argsPack=$alpineContext.Arguments
+            & $alpineContext.Manager @argsPack -Action Manage
+            return
+        }
         . (Join-Path $PSScriptRoot 'tools/play-shortcuts.ps1')
         New-AmpedDesktopShortcuts -InstallRoot $PSScriptRoot
         $shortcuts.Text = 'Desktop shortcuts ready'
     } catch { [void][Windows.Forms.MessageBox]::Show($form, $_.Exception.Message, 'AMPEDUP!', 'OK', 'Error') }
 })
 $form.Controls.Add($shortcuts)
+if ($AlpineRoot) { $shortcuts.Text = 'Visual packs...' }
+elseif ($alpineContext) {
+    $packsButton = New-LauncherButton 'Visual packs...' 362 173
+    $packsButton.Top=156
+    $packsButton.Height=31
+    $packsButton.Add_Click({
+        try {
+            $argsPack=$alpineContext.Arguments
+            & $alpineContext.Manager @argsPack -Action Manage
+        } catch { [void][Windows.Forms.MessageBox]::Show($form,$_.Exception.Message,'Visual packs','OK','Error') }
+    })
+    $form.Controls.Add($packsButton)
+}
 $graphics = New-LauncherButton 'Graphics...' 420 115
 $graphics.Top = 251
 $graphics.Add_Click({
     try {
-        . (Join-Path $PSScriptRoot 'tools/launcher-graphics.ps1')
-        Show-AmpedLauncherGraphics $form $reader $profileFile
+        if ($AlpineRoot) { . (Join-Path $PSScriptRoot 'launcher-graphics.ps1') }
+        else { . (Join-Path $PSScriptRoot 'tools/launcher-graphics.ps1') }
+        Show-AmpedLauncherGraphics $form $reader $profileFile $alpineContext
     } catch { [void][Windows.Forms.MessageBox]::Show($form, $_.Exception.Message, 'Graphics settings', 'OK', 'Error') }
 })
 $form.Controls.Add($graphics)

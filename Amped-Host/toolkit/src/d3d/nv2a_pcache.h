@@ -51,8 +51,9 @@ extern "C" {
 
 typedef struct nv2a_pcache nv2a_pcache;
 
-/* Largest payload a record may have. */
+/* Standard caches retain the 64 KiB format understood by older hosts. */
 #define NV2A_PCACHE_MAX_LEN 65536u
+#define NV2A_PCACHE_LARGE_MAX_LEN 131072u
 
 /* Opens <path>, creating it. `version` names the key format that may read
  * it; a file written under another is deleted and started afresh (one whose
@@ -63,6 +64,9 @@ typedef struct nv2a_pcache nv2a_pcache;
  * mismatch, a cut tail. */
 nv2a_pcache *nv2a_pcache_open(const char *path, const char *version,
                               char *msg, size_t msg_len);
+/* Only for dedicated files. A standard reader would truncate a large record. */
+nv2a_pcache *nv2a_pcache_open_large(const char *path, const char *version,
+                                    char *msg, size_t msg_len);
 /* Records loaded at open (not counting those put since). */
 size_t nv2a_pcache_count(const nv2a_pcache *pc);
 /* Record i of those loaded: 1, or 0 past the end. */

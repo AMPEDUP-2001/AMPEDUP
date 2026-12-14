@@ -279,6 +279,46 @@ static int             s_keep_images;       /* Smooth asked: three swapchain ima
  * A is taken again and checked against B. */
 #define KW_ANCHOR_N 8
 static uint64_t mono_ns(void);
+#if defined(AMPED_PLAYER_BENCH) && defined(_WIN32) && defined(VK_NV_low_latency2)
+#define AMPED_LOADING_HINT 1
+extern int amped_perf_scene(char *label, unsigned capacity);
+static struct {
+    PFN_vkSetLatencySleepModeNV set;
+    uint64_t deadline, next;
+    int loading;
+} s_loading_hint;
+
+/* A short driver hint attached only to the current swapchain. Keep Reflex
+ * pacing disabled. No calls to vkLatencySleepNV or changes to the cap. */
+static void loading_hint_poll(uint64_t now)
+{
+    if (!s_loading_hint.set || now < s_loading_hint.next) return;
+    s_loading_hint.next = now + 50000000ull;
+    char scene[64] = {0};
+    int valid = amped_perf_scene(scene, sizeof scene);
+    int loading = valid && (!_stricmp(scene,"ReplayLoadingMenu") || !_stricmp(scene,"LoadingMenu"));
+    if (s_loading_hint.deadline) {
+        if (valid && !_stricmp(scene,"Hud") && s_loading_hint.deadline > now + 250000000ull)
+            s_loading_hint.deadline = now + 250000000ull;
+        if (now >= s_loading_hint.deadline) {
+            /* Pass a real structure for both transitions. Some driver and
+             * validation versions require a non-null pSleepModeInfo. */
+            VkLatencySleepModeInfoNV mode = {.sType=VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV};
+            VkResult rc = s_loading_hint.set(C->dev,s_sc,&mode);
+            (fprintf)(stderr,"[LOAD_HINT] off at %llu rc=%d\n",(unsigned long long)now,rc);
+            if (rc == VK_SUCCESS) s_loading_hint.deadline = 0;
+        }
+    } else if (loading && !s_loading_hint.loading) {
+        VkLatencySleepModeInfoNV mode = {.sType=VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV,
+                                         .lowLatencyBoost=VK_TRUE};
+        VkResult rc=s_loading_hint.set(C->dev,s_sc,&mode);
+        (fprintf)(stderr,"[LOAD_HINT] on at %llu rc=%d\n",(unsigned long long)now,rc);
+        if (rc == VK_SUCCESS) s_loading_hint.deadline = now + 2000000000ull;
+        else s_loading_hint.set = NULL;
+    }
+    if (valid) s_loading_hint.loading = loading;
+}
+#endif
 static volatile int    s_kw_refill;         /* present the next 60 Hz frame once more */
 static volatile int    s_kw_down;           /* the refill did not take twice: stand down */
 static SkDown          s_kw_dn;             /* how long it stands down (BO-211) */
@@ -1525,6 +1565,9 @@ static void destroy_swapchain(void)
             vkDestroyImageView(C->dev, s_sc_view[i], NULL);
         s_sc_view[i] = VK_NULL_HANDLE;
     }
+#ifdef AMPED_LOADING_HINT
+    memset(&s_loading_hint,0,sizeof s_loading_hint);
+#endif
     if (s_sc)
         vkDestroySwapchainKHR(C->dev, s_sc, NULL);
     s_sc = VK_NULL_HANDLE;
@@ -2061,6 +2104,11 @@ static int make_swapchain(SDL_Window *win)
     if (s_pw2_ok)
         ci.flags |= VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR | VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR;
 #endif
+#ifdef AMPED_LOADING_HINT
+    VkSwapchainLatencyCreateInfoNV latency = {.sType=VK_STRUCTURE_TYPE_SWAPCHAIN_LATENCY_CREATE_INFO_NV,
+                                             .pNext=ci.pNext,.latencyModeEnable=VK_TRUE};
+    if (C->loading_hint) ci.pNext = &latency;
+#endif
     r = vkCreateSwapchainKHR(C->dev, &ci, NULL, &s_sc);
     if (old) {
         VkSwapchainKHR keep = s_sc;
@@ -2092,6 +2140,12 @@ static int make_swapchain(SDL_Window *win)
         last = s_hdr_sc;
     }
     s_sc_n = SC_MAX;
+#ifdef AMPED_LOADING_HINT
+    if (C->loading_hint) {
+        s_loading_hint.set = (PFN_vkSetLatencySleepModeNV)vkGetDeviceProcAddr(C->dev,"vkSetLatencySleepModeNV");
+        (fprintf)(stderr,"[LOAD_HINT] supported=%d\n",s_loading_hint.set != NULL);
+    }
+#endif
     vkGetSwapchainImagesKHR(C->dev, s_sc, &s_sc_n, s_sc_img);
     memset(&si, 0, sizeof si);
     si.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
@@ -3484,6 +3538,9 @@ int fbv_present(SDL_Window *win, int k, uint32_t fw, uint32_t fh, int filter,
         if (!make_swapchain(win))
             return 0;
     }
+#ifdef AMPED_LOADING_HINT
+    if (C->loading_hint) loading_hint_poll(mono_ns());
+#endif
     if (!s_stage_tried)
         stage_trace_open();
     if (s_stage_csv) {

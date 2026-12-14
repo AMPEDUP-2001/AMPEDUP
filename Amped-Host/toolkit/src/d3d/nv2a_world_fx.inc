@@ -10,6 +10,7 @@ static struct {
     uint64_t binding_updates, binding_reuses;
     uint64_t frame, count;
     unsigned levels;
+    float pan_limit;
     struct nvk_temporal_camera_parameters focus_camera;
     int ready, failed, focus_have, edge_reference_ready, edge_snapshot_done, edge_failure_reported;
 } s_world_fx;
@@ -48,7 +49,7 @@ static void world_fx_cleanup(void)
     memset(&s_world_fx,0,sizeof s_world_fx);
 }
 
-static int world_fx_init(void)
+static int world_fx_pipelines(void)
 {
     static const char shader[] =
         "#version 450\nlayout(local_size_x=8,local_size_y=8) in;\n"
@@ -88,6 +89,23 @@ static int world_fx_init(void)
         "   float dz=abs(distanceAt(q)-z)/max(z,0.001);float w=1.0-smoothstep(0.025,0.10,dz);\n"
         "   if(textureLod(reactiveIn,depthUV(q),0).r>0.1)continue;\n"
         "   sum+=textureLod(colorIn,q,0).rgb*w*tapWeight;weights+=w*tapWeight;}\n"
+        /* Rigid boots and headgear share a scenery shader. Only guard a
+         * close, depth-matched neighbour of the visible tracked silhouette.
+         * Gate on relative contrast loss so nearby snow doesn't acquire a
+         * sharp copy of the board's outline. Work in linear light.
+         * Scale the cross by depth and correct for anamorphic pixels. */
+        "  if((pc.mode.w&8u)!=0u && valid==1u && z<18.0){\n"
+        "    vec3 luma=vec3(.2126,.7152,.0722);\n"
+        "    float orig=dot(base.rgb,luma),blur=dot(sum,luma)/weights;\n"
+        "    float loss=abs(blur-orig)/max(.025,orig+blur);\n"
+        "    if(loss>.14){\n"
+        "      float radius=clamp(0.105/z,0.005,0.045);\n"
+        "      vec2 span=vec2(radius*pc.lens.y*float(size.y)/float(size.x),radius);\n"
+        "      for(int j=0;j<4;++j){vec2 d=j<2?vec2(0,span.y):vec2(span.x,0);\n"
+        "        vec2 q=uv+((j&1)==0?d:-d);\n"
+        "        if(textureLod(confidenceIn,depthUV(q),0).r==2u && abs(distanceAt(q)-z)<0.24){sum=mix(sum,base.rgb*weights,smoothstep(.14,.46,loss));break;}}\n"
+        "    }\n"
+        "  }\n"
         " }else{\n"
         "  float focus=max(imageLoad(focusState,ivec2(0)).r,0.001);\n"
         "  float coc=smoothstep(0.0,0.75,1.0-focus*1.6/max(z,0.001));\n"
@@ -99,14 +117,21 @@ static int world_fx_init(void)
         "   w*=1.0-smoothstep(0.05,0.25,max(z-other,0.0)/max(z,0.001));\n"
         "   sum+=textureLod(colorIn,q,0).rgb*w;weights+=w;}\n"
         " }imageStore(colorOut,p,vec4(sum/weights,base.a));}\n";
-    if (s_world_fx.ready) return 1;
-    if (s_world_fx.failed) return 0;
+    if (s_world_fx.pass.pipeline) return 1;
     const VkDescriptorType types[]={VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
     if (!temporal_fast_layout(&s_world_fx.pass,types,7,64,VK_SHADER_STAGE_COMPUTE_BIT)
-        || !temporal_fast_compute(&s_world_fx.pass,shader,"AMPEDUP world motion blur and depth of field")) goto fail;
+        || !temporal_fast_compute(&s_world_fx.pass,shader,"AMPEDUP world motion blur and depth of field")) return 0;
+    return 1;
+}
+
+static int world_fx_init(void)
+{
+    if (s_world_fx.ready) return 1;
+    if (s_world_fx.failed) return 0;
+    if (!world_fx_pipelines()) goto fail;
     const VkImageUsageFlags usage=VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     for (unsigned i=0;i<2;++i)
         if (!nvk_image_new(&s_world_fx.ping[i],VK_FORMAT_R16G16B16A16_SFLOAT,
@@ -251,6 +276,20 @@ static struct nvk_image *world_fx_dispatch(TemporalFastSlot *slot, struct nvk_im
         || !nvk_temporal_decompose_camera(s_temporal_camera.current,&current_camera)) return NULL;
     if (nvk_world_fx_camera_cut(&current_camera,&previous_camera)) reset=1;
     motion_valid&=!reset;
+    float streak_limit=.04f;
+    if (s_preview.shutter && motion_valid && mb &&
+        ((levels & NV2A_WORLD_LIGHT_MASK) >> NV2A_WORLD_LIGHT_SHIFT) >= NV2A_WORLD_LIGHT_HIGH) {
+        double cosine=0;
+        for (unsigned i=0;i<3;i++) cosine+=current_camera.forward[i]*previous_camera.forward[i];
+        streak_limit=nvk_world_pan_limit(cosine,s_temporal_frame_ms,s_world_fx.pan_limit);
+        static int noted;
+        if (!noted && streak_limit<.035f) {
+            noted=1;
+            (fprintf)(stderr,"[VISUAL] adaptive pan limit active frame=%llu limit=%.4f\n",
+                (unsigned long long)s_presents,streak_limit);
+        }
+    }
+    s_world_fx.pan_limit=streak_limit;
     int focus_reset=!s_world_fx.focus_have;
     if (!focus_reset && nvk_world_fx_camera_cut(&current_camera,&s_world_fx.focus_camera)) focus_reset=1;
     WorldFxParams pc={0};
@@ -273,8 +312,10 @@ static struct nvk_image *world_fx_dispatch(TemporalFastSlot *slot, struct nvk_im
         unsigned dof_quality=dof<=30?1u:dof<=60?2u:3u; /* Diagnostic disk-reference taps only. */
         pc.mode[0]=pass;pc.mode[1]=samples[pass==1?mb:dof_quality];pc.mode[2]=pass==0?focus_reset:reset;
         pc.mode[3]=(motion_valid?1u:0u)|((world_fx_optimizations()&4u)?2u:0u);
+        if (pass==1 && rider_available && s_preview.shutter && (levels & NV2A_WORLD_LIGHT_MASK))
+            pc.mode[3]|=8u;
         pc.lens[0]=pass==0?fminf(s_temporal_frame_ms,50.f)/1000.f:shutters[mb]*fminf(4.f,16.666667f/fmaxf(s_temporal_frame_ms,4.f));
-        pc.lens[3]=pass==1?s_temporal_fast.oh*.04f:((float)dof/5.f)*s_temporal_fast.oh/1080.f;
+        pc.lens[3]=pass==1?s_temporal_fast.oh*streak_limit:((float)dof/5.f)*s_temporal_fast.oh/1080.f;
         if(pass==0&&world_rider_focus_on()&&world_rider_focus_dispatch(slot,camera,&pc,rider_available))continue;
         if (pass==2) {
             if (!world_dof_dispatch(slot_index,input,dest,&pc,world_fx_optimizations())) return NULL;

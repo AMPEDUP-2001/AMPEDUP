@@ -30,7 +30,8 @@ static uint64_t st_lead = 99;
 static int st_overscan = -2, st_fit = -2;
 static float st_gain = -2;
 static struct nv2a_host_opts st_opts;
-static int st_world_blur, st_world_dof;
+static int st_world_blur, st_world_dof, st_world_light;
+void nv2a_host_set_world_lighting(int level) { st_world_light = level; }
 void nv2a_host_set_world_motion_blur(int level) { st_world_blur = level; }
 void nv2a_host_set_world_dof(int level) { st_world_dof = level; }
 
@@ -140,8 +141,9 @@ static void test_restart_flags(void)
         int want = i == XS_DISPLAY_ASPECT || i == XS_GRAPHICS_RENDER_SCALE || i == XS_AUDIO_SPEAKERS || i == XS_GRAPHICS_SOFTBODY
                 || i == XS_GAME_LANGUAGE || i == XS_AMPED_NATIVE_WIDE
                 || i == XS_AMPED_ULTRAWIDE || i == XS_AMPED_HD_TEXTURES
+                || i == XS_AMPED_DYNAMIC_RESOLUTION || i == XS_AMPED_SLOPE_DETAIL
                 || i == XS_AMPED_POTATO_MODE || i == XS_AMPED_VSYNC
-                || i == XS_AMPED_TEMPORAL_RENDERING;
+                || i == XS_AMPED_TEMPORAL_RENDERING || i == XS_AMPED_DAYLIGHT;
 #if defined(__ANDROID__)
         want = want || i == XS_INPUT_VIBRATION;
 #endif
@@ -203,24 +205,55 @@ int main(int argc, char **argv)
         CHECK(dof->type==XS_INT && dof->min==0 && dof->max==100);
         CHECK(xbox_SettingValue(XS_AMPED_WORLD_DOF)==expected && st_world_dof==expected);
         CHECK(st_world_blur==2 && !xbox_SettingsNeedRestart());
+        CHECK(st_world_light==0 && xbox_SettingValue(XS_AMPED_WORLD_LIGHTING)==0);
+        /* An inactive pack can remember choices without changing base lighting. */
+        CHECK(xbox_SettingValue(XS_ALPINE_WEATHER)==2 && xbox_SettingValue(XS_ALPINE_DETAIL)==2);
+        xbox_SettingSet(XS_ALPINE_WEATHER,8);
+        xbox_SettingSet(XS_ALPINE_DETAIL,1);
+        CHECK(st_world_light==0 && !xbox_SettingsNeedRestart());
+        xbox_SettingSet(XS_AMPED_WORLD_LIGHTING,3);
+        CHECK(st_world_light==3 && !xbox_SettingsNeedRestart());
         xbox_SettingSet(XS_AMPED_WORLD_MOTION_BLUR,3); /* Saving migrates legacy names. */
         xbox_SettingsFlush();
         char err[512]; recomp_cfg *cfg=recomp_cfg_load_file(path,err,sizeof err);
         CHECK(cfg!=NULL);
         if (cfg) {
             CHECK(recomp_cfg_type_of(cfg,"graphics.depth_of_field")==RCFG_INT);
+            CHECK(!strcmp(recomp_cfg_string(cfg,"graphics.alpine_lighting",""),"high"));
+            CHECK(!strcmp(recomp_cfg_string(cfg,"graphics.alpine_weather",""),"twilight"));
+            CHECK(!strcmp(recomp_cfg_string(cfg,"graphics.alpine_detail",""),"slopes"));
             CHECK(recomp_cfg_int(cfg,"graphics.depth_of_field",-1)==expected);
             recomp_cfg_free(cfg);
         }
         const int strengths[]={0,1,16,30,37,60,99,100};
         for (unsigned i=0;i<sizeof strengths/sizeof strengths[0];++i) {
             xbox_SettingSet(XS_AMPED_WORLD_DOF,strengths[i]);
-            CHECK(st_world_dof==strengths[i] && st_world_blur==3);
+            CHECK(st_world_dof==strengths[i] && st_world_blur==3 && st_world_light==3);
             CHECK(!xbox_SettingsNeedRestart());
         }
+        xbox_SettingSet(XS_AMPED_WORLD_LIGHTING,4);
+        CHECK(st_world_light==4 && !xbox_SettingsNeedRestart());
         xbox_SettingsFlush(); cfg=recomp_cfg_load_file(path,err,sizeof err);
         CHECK(cfg!=NULL);
-        if (cfg) { CHECK(recomp_cfg_int(cfg,"graphics.depth_of_field",-1)==100); recomp_cfg_free(cfg); }
+        if (cfg) {
+            CHECK(recomp_cfg_int(cfg,"graphics.depth_of_field",-1)==100);
+            CHECK(!strcmp(recomp_cfg_string(cfg,"graphics.alpine_lighting",""),"flurries"));
+            CHECK(!strcmp(recomp_cfg_string(cfg,"graphics.world_motion_blur",""),"high"));
+            recomp_cfg_free(cfg);
+        }
+        const char *presets[]={"golden","golden_snow","aurora","aurora_snow","twilight"};
+        for (int i=0;i<(int)(sizeof presets / sizeof presets[0]);++i) {
+            xbox_SettingSet(XS_AMPED_WORLD_LIGHTING,5+i);
+            CHECK(st_world_light==5+i && !xbox_SettingsNeedRestart());
+            xbox_SettingsFlush(); cfg=recomp_cfg_load_file(path,err,sizeof err);
+            CHECK(cfg!=NULL);
+            if (cfg) {
+                CHECK(!strcmp(recomp_cfg_string(cfg,"graphics.alpine_lighting",""),presets[i]));
+                CHECK(recomp_cfg_int(cfg,"graphics.depth_of_field",-1)==100);
+                CHECK(!strcmp(recomp_cfg_string(cfg,"graphics.world_motion_blur",""),"high"));
+                recomp_cfg_free(cfg);
+            }
+        }
         remove(path);
         (fprintf)(stderr,"world DoF strength settings: %d checks, %d failed\n",s_checks,s_fail);
         return s_fail ? 1 : 0;

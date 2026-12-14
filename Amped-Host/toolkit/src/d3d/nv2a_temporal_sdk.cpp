@@ -211,7 +211,18 @@ sl::Resource sl_resource(const nvk_image *image, VkImageUsageFlags usage) {
 }
 
 extern "C" int nvk_temporal_sdk_requested(void) { boot(); return provider != Off; }
+extern "C" int nvk_temporal_sdk_fsr_active(void) { return live && provider == Fsr; }
 extern "C" int nvk_temporal_sdk_ready(void) { return live; }
+extern "C" void nvk_temporal_sdk_prepare_dlaa(VkCommandBuffer cmd,uint32_t w,uint32_t h) {
+    if (!live || !ngx_direct || !cmd || !w || !h) return;
+    const char *native=std::getenv("AMPED_TEST_TEMPORAL_NATIVE_AA");
+    const char *early=std::getenv("AMPED_TEST_ALPINE_PRIME");
+    if(!native || std::strcmp(native,"1") || !early || std::strcmp(early,"1")) return;
+    auto prepare=symbol<uint32_t(*)(VkCommandBuffer,uint32_t,uint32_t)>("amped_ngx_prepare_dlaa");
+    if(!prepare) return;
+    auto result=prepare(cmd,w,h);
+    (std::fprintf)(stderr,"[DLAA_PREPARE] result=%u size=%ux%u\n",result,w,h);
+}
 extern "C" void nvk_temporal_sdk_disable(const char *reason) { disable(reason ? reason : "producer unavailable"); }
 extern "C" void nvk_temporal_sdk_set_gameplay_query(int (*query)(uint32_t, uint64_t *)) { gameplay_query = query; }
 extern "C" int nvk_temporal_sdk_gameplay(uint32_t frame, uint64_t *epoch) {

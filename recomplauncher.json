@@ -37,7 +37,7 @@
     ],
     "label": "Download the build tools and compile AMPEDUP! from your copy. This takes several minutes.",
     "done": [
-      "{install}/runtime/.ampedup-runtime-r17",
+      "{install}/runtime/.ampedup-runtime-r19",
       "{install}/runtime/Amped-Host/bin/amped_recomp.exe",
       "{install}/runtime/Amped-Host/bin/snow-summit-visible.ahd",
       "{install}/runtime/Amped-Host/bin/ampedup_fsr3_vk.dll",
@@ -456,13 +456,143 @@
       "defaults": {
         "display/amped_fps_cap": "\"60\""
       }
+    },
+    {
+      "id": "alpine-edition",
+      "label": "Alpine Edition",
+      "group": "Alpine Edition",
+      "help": "On installs the included visual pack at next Play. Off restores your base graphics. Potato Mode suspends Alpine. Manage packs through AMPEDUP! Settings.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "graphics/alpine_daylight": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "graphics/alpine_daylight": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "graphics/alpine_daylight": "false"
+      }
+    },
+    {
+      "id": "alpine-weather",
+      "label": "Weather",
+      "group": "Alpine Edition",
+      "help": "Twilight cycles between sunset and northern lights in two minutes. Choose High or a weather preset for frosted branches.",
+      "choices": [
+        {
+          "label": "Low",
+          "set": {
+            "graphics/alpine_weather": "\"low\""
+          }
+        },
+        {
+          "label": "Medium",
+          "set": {
+            "graphics/alpine_weather": "\"medium\""
+          }
+        },
+        {
+          "label": "High",
+          "set": {
+            "graphics/alpine_weather": "\"high\""
+          }
+        },
+        {
+          "label": "High + Snow",
+          "set": {
+            "graphics/alpine_weather": "\"flurries\""
+          }
+        },
+        {
+          "label": "Golden Hour",
+          "set": {
+            "graphics/alpine_weather": "\"golden\""
+          }
+        },
+        {
+          "label": "Golden + Snow",
+          "set": {
+            "graphics/alpine_weather": "\"golden_snow\""
+          }
+        },
+        {
+          "label": "Aurora",
+          "set": {
+            "graphics/alpine_weather": "\"aurora\""
+          }
+        },
+        {
+          "label": "Aurora + Snow",
+          "set": {
+            "graphics/alpine_weather": "\"aurora_snow\""
+          }
+        },
+        {
+          "label": "Twilight",
+          "set": {
+            "graphics/alpine_weather": "\"twilight\""
+          }
+        }
+      ],
+      "defaults": {
+        "graphics/alpine_weather": "\"high\""
+      }
+    },
+    {
+      "id": "alpine-detail",
+      "label": "Detail",
+      "group": "Alpine Edition",
+      "help": "Lighting keeps your texture settings. Slopes adds HD snow and trees. Full adds blowing powder, reflections and adaptive blur. Dynamic resolution pauses while Alpine is active.",
+      "choices": [
+        {
+          "label": "Lighting",
+          "set": {
+            "graphics/alpine_detail": "\"lighting\""
+          }
+        },
+        {
+          "label": "Lighting + slopes",
+          "set": {
+            "graphics/alpine_detail": "\"slopes\""
+          }
+        },
+        {
+          "label": "Full",
+          "set": {
+            "graphics/alpine_detail": "\"full\""
+          }
+        }
+      ],
+      "defaults": {
+        "graphics/alpine_detail": "\"full\""
+      }
     }
   ],
   "saves": [
     "{install}/profile/saves/UDATA/4d530005",
     "{install}/profile/saves/TDATA/4d530005"
   ],
+  "actions": [
+    {
+      "id": "mods",
+      "label": "Open Mods Folder",
+      "open": "mods",
+      "help": "Alpine is managed by AMPEDUP! Settings. Use Visual packs to install a verified ZIP, roll back or remove it."
+    }
+  ],
   "folders": {
+    "mods": [
+      {
+        "path": "{install}/profile/mods"
+      }
+    ],
     "saves": [
       {
         "path": "{install}/profile/saves"

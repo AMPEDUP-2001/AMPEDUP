@@ -134,6 +134,13 @@ typedef enum {
     XS_AMPED_WORLD_MOTION_BLUR,
     XS_AMPED_WORLD_DOF,
     XS_AMPED_TEMPORAL_RENDERING,
+    XS_AMPED_DYNAMIC_RESOLUTION,
+    XS_AMPED_SLOPE_DETAIL,
+    XS_AMPED_STARTUP_MOVIE,
+    XS_AMPED_WORLD_LIGHTING,
+    XS_AMPED_DAYLIGHT,
+    XS_ALPINE_WEATHER,
+    XS_ALPINE_DETAIL,
     XS_COUNT
 } xs_id;
 
@@ -161,6 +168,13 @@ typedef struct xs_setting {
  * (recomp_save_dir). Before any recomp_env lookup that matters: it ends by
  * re-reading the cached environment. */
 void xbox_SettingsInit(const char *title);
+int amped_daylight_installed(void);
+unsigned amped_daylight_active(void);
+unsigned amped_alpine_groups(void);
+unsigned amped_alpine_preset(void);
+int amped_alpine_limited(void);
+void amped_commit_restart_settings(void);
+void amped_discard_restart_settings(void);
 /* A default the host gives a variable (its env_default); the setting's
  * "reset" value. Call after xbox_SettingsInit. */
 void xbox_SettingsGameDefault(const char *env_name, const char *value);

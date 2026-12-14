@@ -69,6 +69,17 @@ Copy-Item (Join-Path $PSScriptRoot 'play-shortcuts.ps1') (Join-Path $payload 'to
 Copy-Item (Join-Path $PSScriptRoot 'launcher-graphics.ps1') (Join-Path $payload 'tools/launcher-graphics.ps1')
 Copy-Item (Join-Path $hostDir '../recomplauncher.json') (Join-Path $payload 'tools/graphics-options.json')
 Copy-Item (Join-Path $PSScriptRoot 'initial-settings.toml') (Join-Path $payload 'tools/initial-settings.toml')
+if ($sourceSetup) {
+    foreach ($file in 'daylight-pack.ps1','daylight-store.ps1','daylight-zip.ps1','alpine-edition-ui.ps1') {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination (Join-Path $payload 'tools')
+    }
+    # Build on the maintainer machine. No mod is active in a fresh profile.
+    $packs = Join-Path $payload 'tools/visual-packs'
+    & python -B (Join-Path $PSScriptRoot 'build-daylight.py') $packs --edition-only
+    if ($LASTEXITCODE -ne 0) { throw 'Alpine Edition packaging failed.' }
+    if ((Get-FileHash -LiteralPath (Join-Path $packs 'Alpine-Edition-2.0.0.zip')).Hash -ne
+        '7c1000f8e860b4c85b7d66cb6e0de286b76c7e6e07fbde25fcae3bbf2feb6f41') { throw 'Unexpected Alpine archive.' }
+}
 Copy-Item (Join-Path $PSScriptRoot 'prepare-assets.ps1') $payload
 Copy-Item (Join-Path $PSScriptRoot 'hud-patches.json') $payload
 # Private executable-only packages can still target hosts without temporal support.

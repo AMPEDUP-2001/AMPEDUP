@@ -25,7 +25,8 @@ try {
     try { $held = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held = $true }
     if (-not $held) { throw 'AMPEDUP! is already running.' }
     $game = Join-Path $files 'Amped-Host\bin\amped_recomp.exe'
-    if ($Managed -and (-not (Test-Path -LiteralPath (Join-Path $files '.ampedup-ready') -PathType Leaf) -or
+    if ($Managed -and (-not (Test-Path -LiteralPath (Join-Path $files '.ampedup-runtime-r19') -PathType Leaf) -or
+        -not (Test-Path -LiteralPath (Join-Path $files '.ampedup-ready') -PathType Leaf) -or
         -not (Test-Path -LiteralPath $game -PathType Leaf))) {
         if ($Headless) {
             [Console]::Error.WriteLine('Prepare your game copy in RecompLauncher before playing AMPEDUP!.')
@@ -47,6 +48,15 @@ try {
     if ($GameLanguage) {
         . (Join-Path $root 'game-language.ps1')
         Set-AmpedGameLanguage $reader $settings $GameLanguage
+    }
+    $manager = Join-Path $root 'tools/daylight-pack.ps1'
+    if ([IO.File]::Exists($manager) -and ![IO.File]::Exists((Join-Path $profile 'mods/alpine-daylight.ampmod'))) {
+        try {
+            & $manager -Installed -Tools (Join-Path $root 'tools') -Profile $profile -Action Ensure
+        } catch {
+            # Optional content must not block launch, including --play.
+            Write-Warning "Alpine is unavailable. $($_.Exception.Message)"
+        }
     }
     if (-not ('AmpedWindow' -as [type])) {
         Add-Type -TypeDefinition @'
@@ -74,6 +84,7 @@ public static class AmpedWindow {
         [void][IO.Directory]::CreateDirectory($session)
         Get-ChildItem Env: | Where-Object { $_.Name -like 'AMPED_*' -or $_.Name -like 'RECOMP_*' } | ForEach-Object { [Environment]::SetEnvironmentVariable($_.Name, $null, 'Process') }
         $env:AMPED_RESTART_MARKER = Join-Path $session 'restart-request.txt'
+        if ($restarts -gt 0) { $env:AMPED_SKIP_STARTUP = '1' }
         $env:AMPED_DEMO_ASSET_OVERRIDE = $override
         if ($menuRecipe.PSObject.Properties['native_shell_sha256']) {
             $shell = Join-Path $files 'overrides/Shell.res'

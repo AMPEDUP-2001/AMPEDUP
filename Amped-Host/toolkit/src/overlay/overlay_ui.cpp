@@ -236,6 +236,9 @@ static const char *const n_fit[]       = { "Letterbox", "Fill 16:10 (crops the s
 static const char *const n_aniso[]     = { "Off", "2x", "4x", "8x", "16x", NULL };
 static const char *const n_lod[]       = { "Off", "Auto (from the render scale)", "-0.5", "-1.0", "-1.5", NULL };
 static const char *const n_world_quality[] = { "Off", "Low", "Medium", "High", NULL };
+static const char *const n_alpine[] = { "Off", "Low", "Medium", "High", "High + Snow", "Golden Hour", "Golden + Snow", "Aurora", "Aurora + Snow", "Twilight", NULL };
+static const char *const n_alpine_detail[] = { "Lighting", "Lighting + slopes", "Full", NULL };
+static const char *const n_dynamic[] = { "Off", "30 FPS", "60 FPS", NULL };
 static const char *const n_temporal[] = { "Native", "NVIDIA DLAA", "DLSS Performance", "FSR Performance", NULL };
 static const char *const n_aa[]        = { "Off", "FXAA", "SMAA", NULL };
 static const char *const n_speakers[]  = { "Auto", "Stereo", "5.1", NULL };
@@ -376,6 +379,13 @@ static constexpr Meta k_meta[XS_COUNT] = {
     { XS_AMPED_WORLD_MOTION_BLUR, "Motion blur", "Per-pixel movement blur on the 3D scene. Higher levels use a longer shutter and more samples. HUD, menus and videos stay clear. Changes immediately.", 1, FMT_PLAIN, n_world_quality, 0 },
     { XS_AMPED_WORLD_DOF, "Depth of field", "Blur strength from 0 (Off) to 100. Adjust by one point or drag the slider. 100 matches the previous High setting. Changes immediately; HUD, menus and videos stay clear.", 1, FMT_PERCENT_OF_MAX, NULL, 0 },
     { XS_AMPED_TEMPORAL_RENDERING, "Temporal rendering", "Native uses the selected resolution. DLAA smooths edges at full resolution. DLSS and FSR Performance render the world at half width and height. DLAA and DLSS require a compatible NVIDIA GPU.", 1, FMT_PLAIN, n_temporal, 0 },
+    { XS_AMPED_DYNAMIC_RESOLUTION, "Dynamic resolution", "Adjusts world detail to target GPU time. Requires Native at 2x or higher with Motion blur and Depth of field off. HUD stays sharp. Set the FPS cap separately.", 1, FMT_PLAIN, n_dynamic, 0 },
+    { XS_AMPED_SLOPE_DETAIL, "Slope detail", "Adds pine lighting and softens rider shadow edges. With HD Pack, also smooths distant textures and snow spray edges. Requires a restart.", 1, FMT_PLAIN, NULL, 0 },
+    { XS_AMPED_STARTUP_MOVIE, "Startup animation", "Play the local intro on launch. Press Start or Enter to skip. Settings restarts skip the intro. Requires intro files in your profile.", 1, FMT_PLAIN, NULL, 0 },
+    { XS_AMPED_WORLD_LIGHTING, "Alpine lighting", "Aurora adds northern lights. Twilight cycles from sunset to Aurora and back in two minutes with snow. Lighting pauses dynamic resolution.", 1, FMT_PLAIN, n_alpine, 0 },
+    { XS_AMPED_DAYLIGHT, "Alpine Daylight", "Use the installed daylight pack after restart. Pauses dynamic resolution. Turn off to restore your previous lighting.", 1, FMT_PLAIN, NULL, 0 },
+    { XS_ALPINE_WEATHER, "Alpine weather", "Changes live while Alpine is active. Twilight cycles from sunset through aurora and back in two minutes. Low and Medium use lighter snow and trees.", 1, FMT_PLAIN, n_alpine + 1, 0 },
+    { XS_ALPINE_DETAIL, "Alpine detail", "Lighting keeps your texture choices. Slopes adds HD snow and trees. Full adds powder, reflections and adaptive blur.", 1, FMT_PLAIN, n_alpine_detail, 0 },
 };
 /* One entry per setting, in xbox_settings.h's order: a row shows its own
  * label, help and choices only while k_meta[id] is id's (BO-245: a merge
@@ -389,6 +399,12 @@ static constexpr bool meta_in_order()
     return true;
 }
 static_assert(meta_in_order(), "k_meta: one entry per xs_id, in xbox_settings.h order");
+
+static const char *setting_label(xs_id id)
+{
+    if (id == XS_AMPED_DAYLIGHT && amped_alpine_preset()) return "Alpine Edition";
+    return k_meta[id].label;
+}
 
 /* R_SPEAKERS: the speaker test, six buttons in a row (action: 0 through
  * the game's mixbins and speaker map, 1 straight to the output). */
@@ -407,7 +423,7 @@ enum Action { A_NONE,                                               /* 0 is "no 
               A_CHEAT0, A_CHEAT1, A_CHEAT2, A_CHEAT3,              /* xbox_OverlaySetCheats */
               A_CHEAT_KEEP, A_CHEAT_DISCARD,
               A_HDR_RESET,                                        /* BO-110: HDR levels to the display's */
-              A_RESTART_PIN, A_QUIT, A_BENCH_SNOW, A_BENCH_LIVE, A_BENCH_COPY, A_KEYS_DEFAULT, A_KEY_FIRST };
+              A_RESTART_PIN, A_QUIT, A_BENCH_SNOW, A_BENCH_LIVE, A_BENCH_COPY, A_KEYS_DEFAULT, A_ALPINE_DEFAULTS, A_KEY_FIRST };
 
 /* The most rows a page has (the Audio page, with the music folder's lines
  * above its settings; the Advanced page with the save and restart rows). */
@@ -497,6 +513,20 @@ static std::atomic<bool> s_title_row_selected{false};
 static std::atomic<uint32_t> s_title_row_ready_at{0};
 static double s_amped_restart_before[XS_COUNT];
 static char s_amped_restart_error[180];
+static bool s_restart_committed;
+static bool alpine_pending()
+{
+    return amped_alpine_preset() && !s_restart_committed && xbox_SettingsNeedRestart();
+}
+static void ask_alpine_restart()
+{
+    s_amped_restart_prompt = true;
+    s_amped_restart_yes = false;
+    s_amped_restart_error[0] = 0;
+    s_restart_choice = XS_COUNT;
+    s_confirm = 0;
+    s_activate = 0;
+}
 static void amped_cancel_restart_prompt()
 {
     if (s_amped_restart_music) {
@@ -505,7 +535,8 @@ static void amped_cancel_restart_prompt()
         set_open(false);
         return;
     }
-    for (int i = 0; i < XS_COUNT; ++i)
+    if (amped_alpine_preset()) amped_discard_restart_settings();
+    else for (int i = 0; i < XS_COUNT; ++i)
         if ((xbox_SettingGet((xs_id)i)->flags & XS_RESTART)
                 && xbox_SettingValue((xs_id)i) != s_amped_restart_before[i])
             xbox_SettingSet((xs_id)i, s_amped_restart_before[i]);
@@ -1234,14 +1265,33 @@ static int page_rows(int page, Row *r)
         SET(XS_AMPED_WORLD_MOTION_BLUR);
         SET(XS_AMPED_WORLD_DOF);
         SET(XS_AMPED_TEMPORAL_RENDERING);
+        if (amped_alpine_groups()) { INFO("Dynamic resolution paused by Alpine"); }
+        else { SET(XS_AMPED_DYNAMIC_RESOLUTION); }
 #endif
-        SET(XS_AMPED_HD_TEXTURES);
+        if (amped_alpine_groups() & 2u) {
+            INFO("HD textures and slope detail enabled by Alpine");
+        } else {
+            SET(XS_AMPED_HD_TEXTURES);
+            SET(XS_AMPED_SLOPE_DETAIL);
+        }
+#if defined(AMPED_WORLD_FX)
+        if (amped_daylight_installed()) { SET(XS_AMPED_DAYLIGHT); }
+        if (amped_alpine_preset()) {
+            SET(XS_ALPINE_WEATHER);
+            SET(XS_ALPINE_DETAIL);
+            if (amped_alpine_limited()) { WARN("Lighting only - HD materials unavailable"); }
+            else if (!amped_alpine_groups()) { INFO("Alpine inactive until enabled and restarted"); }
+            ACT(A_ALPINE_DEFAULTS, "Restore Alpine defaults");
+        } else if (!amped_daylight_installed()) { INFO("Alpine Edition not installed"); }
+        if (!amped_daylight_active() && !amped_alpine_groups()) { SET(XS_AMPED_WORLD_LIGHTING); }
+#endif
 #if defined(AMPED_UNIFIED_EXPERIMENT)
         SET(XS_AMPED_CRT);
 #endif
 #endif
         SET(XS_GRAPHICS_ANISO);
     }
+    if (potato && amped_alpine_preset()) { INFO("Alpine suspended by Potato Mode"); }
     SET(XS_ADVANCED_PERF);
 #if defined(AMPED_FPS_CAP_EXPERIMENT)
     if (!potato) SET(XS_AMPED_FPS_CAP);
@@ -1252,10 +1302,14 @@ static int page_rows(int page, Row *r)
 #if defined(AMPED_ULTRAWIDE_TRIAL_V23)
     SET(XS_AMPED_ULTRAWIDE);
 #endif
+#if defined(_WIN32)
+    SET(XS_AMPED_STARTUP_MOVIE);
+#endif
 #if !defined(__ANDROID__)
     if (s_fs_error[0]) WARN(s_fs_error);
 #endif
     ACT(A_RESET_PAGE, "Reset this page to the defaults");
+    if (alpine_pending()) { ACT(A_RESTART_PIN, "Apply changes and restart"); }
     ACT(A_QUIT, "Quit Game");
     return n;
 #endif
@@ -1303,7 +1357,10 @@ static int page_rows(int page, Row *r)
         SET(XS_GRAPHICS_AA); SET(XS_GRAPHICS_SHARPEN);
 #if defined(AMPED_WORLD_FX)
         SET(XS_AMPED_WORLD_MOTION_BLUR); SET(XS_AMPED_WORLD_DOF);
+        if (amped_daylight_installed()) { SET(XS_AMPED_DAYLIGHT); }
+        if (!amped_daylight_active() && !amped_alpine_groups()) { SET(XS_AMPED_WORLD_LIGHTING); }
         SET(XS_AMPED_TEMPORAL_RENDERING);
+        SET(XS_AMPED_DYNAMIC_RESOLUTION);
 #endif
         SET(XS_GRAPHICS_LOD_BIAS);
         if (!nv2a_texscale_held())      /* RECOMP_DEBUG=ui_scale_hold=1 (nv2a_texscale.h) */
@@ -1643,7 +1700,7 @@ static void test_state(const char *path)
         char v[96] = "";
         const char *label = r[i].text;
         if (r[i].kind == R_SETTING) {
-            label = k_meta[r[i].id].label;
+            label = setting_label(r[i].id);
             value_text(r[i].id, v, sizeof v);
         } else if (r[i].kind == R_FOLDER) {
             music_value(v, sizeof v);
@@ -1943,7 +2000,7 @@ static const char *confirm_text(int action)
     char *b = ring[n++ & 3];
     const char *what = action >= A_CHEAT0 && action <= A_CHEAT3 ? "switch it on"
                      : action == A_QUIT ? "quit"
-                     : action == A_RESET_PAGE || action == A_RESET_ALL ? "reset" : "restart";
+                     : action == A_RESET_PAGE || action == A_RESET_ALL || action == A_ALPINE_DEFAULTS ? "reset" : "restart";
 
     snprintf(b, sizeof ring[0], "Press %s again to %s, %s to cancel", act_name(0), what, act_name(1));
     return b;
@@ -2008,6 +2065,12 @@ static void activate_row(const Row &r)
 #endif
     if (s_confirm && !(r.kind == R_ACTION && r.action == s_confirm))
         s_confirm = 0;
+#if defined(AMPED_UNIFIED_EXPERIMENT)
+    if (r.kind == R_ACTION && r.action == A_RESTART_PIN && alpine_pending()) {
+        ask_alpine_restart();
+        return;
+    }
+#endif
     if (r.kind == R_ACTION && (r.action == A_RESTART_PIN || r.action == A_QUIT)) {
         if (s_confirm != r.action) {
             s_confirm = r.action;
@@ -2118,7 +2181,11 @@ static void activate_row(const Row &r)
             return;
         }
         s_confirm = 0;
-        if (r.action == A_RESET_ALL) {
+        if (r.action == A_ALPINE_DEFAULTS) {
+            xbox_SettingReset(XS_AMPED_DAYLIGHT);
+            xbox_SettingReset(XS_ALPINE_WEATHER);
+            xbox_SettingReset(XS_ALPINE_DETAIL);
+        } else if (r.action == A_RESET_ALL) {
             xbox_SettingsResetAll();
         } else {
             for (int i = 0; i < XS_COUNT; i++)
@@ -2176,6 +2243,12 @@ static void set_open(bool on, bool from_title)
 {
     if (on == s_open)
         return;
+#if defined(AMPED_UNIFIED_EXPERIMENT)
+    if (!on && alpine_pending()) {
+        ask_alpine_restart();
+        return;
+    }
+#endif
     s_open = on;
 #if defined(AMPED_UNIFIED_EXPERIMENT)
     capture_binding = -1;
@@ -3050,6 +3123,9 @@ void xbox_OverlayShutdown(void)
     if (!s_enabled)
         return;
     std::lock_guard<std::mutex> g(s_ov_mu);
+#if defined(AMPED_UNIFIED_EXPERIMENT)
+    if (alpine_pending()) amped_discard_restart_settings();
+#endif
     if (s_open)
         set_open(false);
     xbox_SettingsFlush();
@@ -4445,7 +4521,7 @@ static void draw_row(const Row &r, int idx, bool sel, float width, float rh, flo
                                 col(T->text_hi)
 #endif
                                 : col(T->text),
-                                caps(m.label), label_w - tag_w);
+                                caps(setting_label(r.id)), label_w - tag_w);
         if (s->flags & XS_RESTART)
             restart_tag(dl, lx + w + fs * 0.5f, cy, fs, s->value != s->launch);
     }
@@ -4997,6 +5073,8 @@ static bool row_hint(const Row &r, char *hint, size_t n)
                          " Auto picks the spin as it goes: less while frames are steady, more when they come late."
                          " Busy-waiting is not offered here: it was no steadier and used more power"
                          " (for diagnosis: RECOMP_PRESENT_PACING=spin).");
+            else if (r.id == XS_AMPED_DAYLIGHT && amped_alpine_preset())
+                snprintf(hint,n,"Choose weather and detail below. Apply all restart changes together when leaving Graphics.");
             else
                 snprintf(hint, n, "%s", k_meta[r.id].hint);
             if (r.id == XS_GRAPHICS_UI_SCALE) {
@@ -5068,6 +5146,9 @@ static bool row_hint(const Row &r, char *hint, size_t n)
             snprintf(hist, sizeof hist, "%s/save-before-import", s_sio_dir);
         snprintf(hint, n, "%s%s%s %s. %s", s_sio_msg, s_sio_msg[0] ? "  |  " : "", what,
                  r.action == A_SAVE_RESTORE || r.action == A_SAVE_XBOX ? hist : s_sio_dest, then);
+    } else if (r.kind == R_ACTION && r.action == A_ALPINE_DEFAULTS) {
+        snprintf(hint,n,"%s",s_confirm == A_ALPINE_DEFAULTS ? confirm_text(A_ALPINE_DEFAULTS) :
+                 "Turn Alpine off and restore High weather and Full detail. Keeps your other graphics settings.");
     } else if (r.kind == R_ACTION && r.action == A_RESTART_PIN) {
         char why[400];
         restart_reason(why, sizeof why);
@@ -5227,6 +5308,7 @@ static void build_pages_inner()
         dl->AddText(ImGui::GetFont(), LY.hint, ImVec2(x, y + fs * 1.8f), col(T->hint),
                     quit ? "Unsaved game progress will be lost."
                     : s_amped_restart_music ? "The new genre will appear after restarting."
+                    : alpine_pending() ? "Apply pending changes? No discards restart changes. Unsaved progress will be lost."
                     : "The change needs a restart. Unsaved game progress will be lost.");
         if (s_amped_restart_music)
             dl->AddText(ImGui::GetFont(), LY.hint, ImVec2(x, y + fs * 2.7f), col(T->hint),
@@ -5266,6 +5348,7 @@ static void build_pages_inner()
             amped_cancel_restart_prompt();
         else if (yes) {
             const char *marker = getenv("AMPED_RESTART_MARKER");
+            if (alpine_pending()) amped_commit_restart_settings();
             xbox_SettingsFlush();
             if (!xbox_SettingsFlushSucceeded()) {
                 snprintf(s_amped_restart_error, sizeof s_amped_restart_error, "Settings could not be saved. Please try again.");
@@ -5279,6 +5362,7 @@ static void build_pages_inner()
                     snprintf(s_amped_restart_error, sizeof s_amped_restart_error, "Restart request could not be written. Please try again.");
                 } else {
                     SDL_Event q;
+                    s_restart_committed = true;
                     s_amped_restart_prompt = false;
                     s_amped_restart_music = false;
                     set_open(false);
@@ -5548,10 +5632,11 @@ static void build_pages_inner()
 #if defined(AMPED_UNIFIED_EXPERIMENT)
     for (int i = 0; i < XS_COUNT; ++i) {
         const xs_setting *s = xbox_SettingGet((xs_id)i);
-        if ((s->flags & XS_RESTART) && s->value != restart_before[i]) {
+        if (!amped_alpine_preset() && (s->flags & XS_RESTART) && s->value != restart_before[i]) {
             memcpy(s_amped_restart_before, restart_before, sizeof restart_before);
             s_amped_restart_prompt = true;
-            s_restart_choice = (i == XS_GRAPHICS_RENDER_SCALE || i == XS_AMPED_TEMPORAL_RENDERING) ? (xs_id)i : XS_COUNT;
+            s_restart_choice = (i == XS_GRAPHICS_RENDER_SCALE || i == XS_AMPED_TEMPORAL_RENDERING ||
+                                i == XS_AMPED_DYNAMIC_RESOLUTION) ? (xs_id)i : XS_COUNT;
             s_amped_restart_yes = false;
             s_amped_restart_error[0] = 0;
             break;

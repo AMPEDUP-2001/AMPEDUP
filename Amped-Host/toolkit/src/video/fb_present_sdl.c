@@ -1948,6 +1948,14 @@ int xbox_HostWindowMain(int (*guest_main)(void))
                 snprintf(why, sizeof why, "%s", SDL_GetError());
             } else if (win) {
                 fit_window(win);   /* before the swapchain takes the size */
+#if defined(AMPED_UNIFIED_EXPERIMENT) && defined(XBOXRECOMP_WIN_VULKAN)
+                extern int amped_startup_movie(SDL_Window *);
+                if (amped_startup_movie(win)) {
+                    SDL_DestroyWindow(win);
+                    SDL_Quit();
+                    return 0;
+                }
+#endif
                 if (fbv_create(win, vsync, shots_wanted(), why, sizeof why))
                     s_layer = s_vk = 1;   /* the present thread paints black first */
             }
